@@ -20,6 +20,7 @@ def create_provider():
         preset = json.loads(pref.read_text(encoding='utf-8')).get('preset')
     except (ValueError, OSError, AttributeError):
         preset = None
+    preset = os.getenv('NEWAI_UA_PRESET') or preset
     return NewAIUABridge(rehearsal=True, root=root,
                          preset=preset if preset in ('fast', 'balanced', 'quality') else None)
 

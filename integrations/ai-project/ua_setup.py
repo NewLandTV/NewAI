@@ -98,7 +98,8 @@ def available_node():
     if not node:
         raise RuntimeError('Node.js 24를 설치한 뒤 이 창을 다시 열어 주세요.')
     check = subprocess.run([node, '--version'], capture_output=True, text=True, timeout=5)
-    if check.returncode or not re.match(r'^v(?:2[4-9]|[3-9][0-9])\.', check.stdout):
+    version = re.match(r'^v(\d+)\.', check.stdout)
+    if check.returncode or version is None or int(version[1]) < 24:
         raise RuntimeError('이 테스트판은 Node.js 24 이상이 필요해요.')
     return node
 

@@ -9,6 +9,7 @@ const MAX_AUDIO = 48_000 * 4 * 12;
 const SILENCE_MS = 650;
 const IDLE_MS = 5 * 60_000;
 const GREETING = '안녕하세요, 뉴 에이아이예요. 지금부터 대화할 수 있어요. 어떤 이야기부터 할까요?';
+const UA_GREETING = '안녕하세요, 유아예요. 오늘은 뭐부터 같이 지어 볼까요?';
 
 function speechText(input) {
     const text = input.replace(/https?:\/\/\S+/gi, '').replace(/<[@#][^>]+>/g, '').replace(/[`*_#~]/g, '')
@@ -98,7 +99,8 @@ class VoiceSessions {
             connection.receiver.speaking.on('start', session.onSpeaking);
             this.touch(session);
             if (greet) {
-                this.speak(session, GREETING).catch(() => console.warn('[voice] 첫 인사 재생 실패'))
+                this.speak(session, this.model.engine === 'ua' ? UA_GREETING : GREETING)
+                    .catch(() => console.warn('[voice] 첫 인사 재생 실패'))
                     .finally(() => { session.busy = false; });
             } else {
                 session.busy = false;

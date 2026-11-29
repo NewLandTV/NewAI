@@ -107,6 +107,8 @@ def main():
                 vts = stack.enter_context(VTS(os.getenv('NEWAI_VTS_PORT', 8001)))
                 motion = lambda: Motion(vts)
             bridge = stack.enter_context(NewAIUABridge(rehearsal=not args.video_id, voice=args.voice))
+            print('유아 언어 모델을 준비하고 있어요.', flush=True)
+            bridge.prepare_model()
             if args.voice:
                 print('음성 엔진을 미리 준비하고 있어요. 소리는 아직 나가지 않아요.', flush=True)
                 bridge.prepare_voice()

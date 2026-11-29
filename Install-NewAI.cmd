@@ -1,8 +1,9 @@
 @echo off
 setlocal
+chcp 65001 >nul
 cd /d "%~dp0"
 if not exist "package-lock.json" (
-    echo Extract the entire NewAI ZIP before running this launcher.
+    echo NewAI ZIP을 모두 풀고 이 파일을 다시 열어 주세요.
     if /I not "%~1"=="--smoke" pause
     exit /b 1
 )
@@ -24,12 +25,12 @@ if errorlevel 1 goto install_failed
 exit /b 0
 
 :python_missing
-echo Install Python 3.11 for Windows including the py launcher:
+echo Windows용 Python 3.11을 py 실행 도구와 함께 설치해 주세요.
 echo https://www.python.org/downloads/windows/
 if /I not "%~1"=="--smoke" pause
 exit /b 1
 
 :install_failed
-echo Setup did not complete. Check the network and run Install-NewAI.cmd again.
+echo 설치를 끝내지 못했어요. 인터넷 연결을 확인하고 이 파일을 다시 열어 주세요.
 if /I not "%~1"=="--smoke" pause
 exit /b 1

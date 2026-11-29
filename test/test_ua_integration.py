@@ -149,6 +149,8 @@ for line in sys.stdin:
 '''
         with patch.dict('os.environ', {'NEWAI_ROOT': str(ROOT), 'DISCORD_BOT_TOKEN': 'fake', 'obs_password': 'fake'}):
             with NewAIUABridge(worker_command=[sys.executable, '-u', '-c', script]) as bridge:
+                bridge.prepare_model()
+                self.assertEqual(list(bridge.history), [])
                 self.assertEqual(list(bridge.get_response('반가워요')), ['반가워요 · 유아'])
                 proc = bridge.worker.proc
             self.assertIsNotNone(proc.poll())

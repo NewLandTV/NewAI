@@ -109,7 +109,7 @@ class NewAIUABridge:
         self.last_turn = 0
         self.lock = Lock()
 
-    def _answer(self, message):
+    def _start_model(self):
         if self.worker is None:
             script = self.root / 'model/gguf-context.mjs'
             if self.worker_command is None and not script.is_file():
@@ -119,6 +119,13 @@ class NewAIUABridge:
             if self.preset:
                 env['NEWAI_UA_PRESET'] = self.preset
             self.worker = Worker(command, self.root, env)
+
+    def prepare_model(self):
+        with self.lock:
+            self._start_model()
+
+    def _answer(self, message):
+        self._start_model()
         if monotonic() - self.last_turn >= 900:
             self.history.clear()
         text = self.worker.exchange({'prompt': message, 'history': list(self.history) if self.rehearsal else [],
