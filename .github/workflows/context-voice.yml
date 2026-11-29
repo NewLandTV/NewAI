@@ -38,7 +38,8 @@ jobs:
         with:
           node-version: '24'
       - name: Install the same voice dependencies as the workbench
-        run: python -m pip install --only-binary=:all: -r model/requirements-voice.txt
+        run: |
+          python -m pip install --only-binary=:all: -r model/requirements-voice.txt
       - name: Check raw PCM conversion and recognition errors
         run: python test/speech_pcm_test.py
       - name: Fetch the pinned Canora and Whisper models
