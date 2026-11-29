@@ -1,9 +1,12 @@
 import importlib
+from types import SimpleNamespace
+from io import StringIO
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock, call, patch
+from unittest.mock import ANY, Mock, call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'integrations/ai-project'))
@@ -11,6 +14,11 @@ sys.path.insert(0, str(ROOT / 'integrations/ai-project'))
 from install import install
 from newai_ua_bridge import NewAIUABridge
 from ua_broadcast import follow, present, rehearsal, viewer_question
+from ua_diagnostics import diagnostic
+from ua_obs import LocalOBS
+from ua_setup import discord_invite, read_config, runtime_env, write_config
+from ua_speech import play_approved, speech_chunks
+from ua_vts import VTS, CONTROLS
 
 
 class BroadcastTests(unittest.TestCase):
@@ -38,7 +46,7 @@ class BroadcastTests(unittest.TestCase):
         outputs.approve.return_value = True
         self.assertTrue(present(self.bridge, self.obs, '인사', outputs.approve, voice=True))
         self.assertEqual(outputs.mock_calls, [call.approve('유아의 답변'), call.subtitle('Answer Text', '유아의 답변'),
-                                              call.speak('유아의 답변')])
+                                               call.speak('유아의 답변', motion=None, approved_at=ANY)])
 
     def test_empty_reply_does_not_request_approval(self):
         self.bridge.get_response.return_value = ['\n\u202e']
@@ -105,6 +113,26 @@ class InstallationTests(unittest.TestCase):
             self.assertEqual(relay.read_text(), '# existing relay\n')
             self.assertFalse((root / 'src/newai_ua_bridge.py').exists())
 
+    def test_versioned_module_coexists_and_resolves_link(self):
+        with TemporaryDirectory() as folder:
+            root = self.fixture(folder)
+            old = root / 'src/newai_ua_bridge.py'
+            old.write_text('# keep legacy module\n')
+            install(root, versioned=True)
+            install(root, versioned=True)
+            self.assertEqual(old.read_text(), '# keep legacy module\n')
+            sys.path.insert(0, str(root / 'src'))
+            try:
+                command = importlib.import_module('commands.newai_ua_dev')
+                with command.create_provider() as bridge:
+                    self.assertEqual(bridge.root, ROOT)
+                    self.assertEqual(bridge.worker, None)
+            finally:
+                sys.path.pop(0)
+                for name in list(sys.modules):
+                    if name == 'commands' or name.startswith('commands.newai_ua_dev'):
+                        sys.modules.pop(name)
+
 
 class BridgeTests(unittest.TestCase):
     def test_external_worker_protocol_and_environment(self):
@@ -141,6 +169,111 @@ for line in sys.stdin:
                     self.assertEqual(bridge.worker.exchange.call_args.args[0]['history'], [])
                     bridge.reset()
                     self.assertEqual(list(bridge.history), [])
+
+
+class DevChecks(unittest.TestCase):
+    def test_setup_settings_strip_credentials_and_scopes_invite(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'settings.json'
+            data = read_config(path)
+            data.update(preset='fast', DISCORD_BOT_TOKEN='do not save', NEWAI_OBS_PASSWORD='do not save')
+            write_config(data, path)
+            self.assertEqual(read_config(path)['preset'], 'fast')
+            self.assertNotIn('do not save', path.read_text())
+            with patch.dict('os.environ', {'DISCORD_BOT_TOKEN': 'dummy', 'NEWAI_OBS_PASSWORD': 'test'}):
+                self.assertNotIn('DISCORD_BOT_TOKEN', runtime_env(data))
+                self.assertNotIn('NEWAI_OBS_PASSWORD', runtime_env(data))
+        self.assertIn('permissions=68608', discord_invite('123456789987654321'))
+        self.assertIn('permissions=3214336', discord_invite('123456789987654321', True))
+
+    def test_speech_handoff_precedes_second_synthesis_and_stop_clears(self):
+        phrase = '안녕하세요, 유아예요. 랜턴 하나만 달아 볼게요.'
+        first, second = speech_chunks(phrase)
+        output = Mock()
+        output.synth.return_value = b'pcm'
+        stats = play_approved(phrase, output.synth, output.player)
+        self.assertIsNotNone(stats['first_ms'])
+        self.assertEqual(output.mock_calls, [call.synth(first), call.player.start(), call.player.write(b'pcm'),
+                                            call.synth(second), call.player.write(b'pcm'), call.player.finish(),
+                                            call.player.stop()])
+        output.reset_mock()
+        output.player.write.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            play_approved(phrase, output.synth, output.player)
+        output.synth.assert_called_once_with(first)
+        output.player.stop.assert_called_once()
+        output.player.finish.assert_not_called()
+
+    def test_disabled_debug_is_silent_and_enabled_only_has_metrics(self):
+        with patch('sys.stderr', new_callable=StringIO) as stream:
+            with patch.dict('os.environ', {'NEWAI_LOG': 'off'}):
+                diagnostic('answer', ms=8)
+            self.assertEqual(stream.getvalue(), '')
+            with patch.dict('os.environ', {'NEWAI_LOG': 'debug'}):
+                diagnostic('answer', ms=8, first_ms='not numeric', text='sensitive utterance', token='secret')
+                diagnostic('missing', ms=2)
+            self.assertEqual(json.loads(stream.getvalue()), {'newai': 'answer', 'ms': 8})
+
+    def test_obs_source_check_does_not_write(self):
+        obs = LocalOBS(4455, 'unused', 'Configured name')
+        obs.request = Mock(return_value={'inputKind': 'text_gdiplus_v3'})
+        obs.check_source()
+        obs.request.assert_called_once_with('GetInputSettings', {'inputName': 'Configured name'})
+        obs.update_obs_text('ignored fallback', '승인된 문구')
+        self.assertEqual(obs.request.call_args.args, ('SetInputSettings', {'inputName': 'Configured name',
+                         'inputSettings': {'text': '승인된 문구'}, 'overlay': True}))
+
+    def test_obs_authentication_and_request_correlation(self):
+        wire = Mock()
+
+        def reply():
+            if not wire.send.called:
+                return json.dumps({'op': 0, 'd': {'authentication': {'salt': 'salt', 'challenge': 'challenge'}}})
+            item = json.loads(wire.send.call_args.args[0])
+            if item['op'] == 1:
+                self.assertNotIn('private password', item['d']['authentication'])
+                self.assertEqual(len(item['d']['authentication']), 44)
+                return json.dumps({'op': 2, 'd': {}})
+            return json.dumps({'op': 7, 'd': {'requestId': item['d']['requestId'], 'requestStatus': {'result': True},
+                                             'responseData': {'inputKind': 'text_gdiplus_v3'}}})
+
+        wire.recv.side_effect = reply
+        connect = Mock(return_value=wire)
+        with patch.dict('sys.modules', websocket=SimpleNamespace(create_connection=connect)):
+            with LocalOBS(4455, 'private password', 'Answer Text') as obs:
+                obs.check_source()
+        connect.assert_called_once_with('ws://127.0.0.1:4455', timeout=4)
+        wire.close.assert_called_once()
+
+    def test_vts_tracks_only_listed_controls(self):
+        vts = VTS()
+        vts.request = Mock()
+        vts.controls = {'MouthOpen', 'EyeLeftX'} & CONTROLS
+        vts.feed(.5, .4)
+        kind, sent = vts.request.call_args.args
+        self.assertEqual(kind, 'InjectParameterData')
+        self.assertEqual({item['id'] for item in sent['parameterValues']}, {'MouthOpen', 'EyeLeftX'})
+        self.assertEqual(next(item['value'] for item in sent['parameterValues'] if item['id'] == 'MouthOpen'), .4)
+
+    def test_vts_permission_and_model_check_do_not_inject_motion(self):
+        wire = Mock()
+        messages = []
+
+        def reply():
+            item = json.loads(wire.send.call_args.args[0])
+            kind = item['messageType'].removesuffix('Request')
+            messages.append(kind)
+            values = {'AuthenticationToken': {'authenticationToken': 'fake-vts-token'},
+                      'Authentication': {'authenticated': True},
+                      'InputParameterList': {'modelLoaded': True, 'defaultParameters': [{'name': 'MouthOpen'}]}}
+            return json.dumps({'requestID': item['requestID'], 'messageType': kind + 'Response', 'data': values[kind]})
+
+        wire.recv.side_effect = reply
+        with patch.dict('sys.modules', websocket=SimpleNamespace(create_connection=Mock(return_value=wire))):
+            with VTS() as vts:
+                self.assertEqual(vts.controls, {'MouthOpen'})
+        self.assertEqual(messages, ['AuthenticationToken', 'Authentication', 'InputParameterList'])
+        wire.close.assert_called_once()
 
 
 if __name__ == '__main__':

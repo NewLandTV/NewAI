@@ -21,8 +21,35 @@ jobs:
       - name: Install Discord and local runtime dependencies
         run: npm ci --no-audit --no-fund
       - name: Check context isolation and receive/decode logic
-        run: node --test test/context-voice.test.js
+        run: node --test test/context-voice.test.js test/diagnostics.test.js
       - name: Check training and speech module syntax
         run: python3 -m compileall -q model integrations
       - name: Check UA installation and broadcast approval
         run: python3 -m unittest discover -s test -p test_ua_integration.py
+  dev-installer-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Check the offline setup and integration tests on Windows
+        run: python -m unittest discover -s test -p test_ua_integration.py
+      - name: Verify the Windows job wrapper returns child exit codes
+        shell: cmd
+        run: |
+          python integrations\ai-project\ua_windows_job.py python -c "print('Windows wrapper smoke')"
+          if not %errorlevel%==0 exit /b 1
+          python integrations\ai-project\ua_windows_job.py python -c "raise SystemExit(7)"
+          if not %errorlevel%==7 exit /b 1
+          exit /b 0
+      - name: Launch the packaged installer in offline UI test mode
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python scripts/package-dev.py "$env:RUNNER_TEMP\newai-package"
+          Expand-Archive "$env:RUNNER_TEMP\newai-package\NewAI-v1.1.0-dev-windows.zip" "$env:RUNNER_TEMP\newai-extracted"
+          & "$env:RUNNER_TEMP\newai-extracted\NewAI-v1.1.0-dev\Install-NewAI.cmd" --smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

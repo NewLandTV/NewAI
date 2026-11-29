@@ -1,0 +1,435 @@
+"""Standalone NewAI panel for current Ai-project versions without a plugin loader."""
+import os
+from pathlib import Path
+import json
+import re
+import shutil
+import signal
+import subprocess
+import sys
+
+from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QLabel, QLineEdit,
+                               QMessageBox, QProgressBar, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget)
+
+from install import install
+from ua_setup import (HERE, ROOT, PRESETS, SECRETS, available_node, credential, discord_invite, prepare_steps,
+                      read_config, runtime_env, runtime_python, write_config)
+
+
+STYLE = '''
+QWidget { color: #202c35; background: #edf0f1; font-size: 14px; }
+QLabel#title { font-size: 29px; font-weight: bold; }
+QLabel#ribbon { color: #99322d; font-weight: bold; }
+QLabel#status { background: #dce5e9; padding: 10px; border-left: 3px solid #526b79; }
+QTabBar::tab { padding: 10px 20px; background: #dce5e9; color: #293743; border-bottom: 2px solid #b5c3cb; }
+QTabBar::tab:selected { background: #edf0f1; border-bottom: 3px solid #99322d; }
+QPushButton, QComboBox, QLineEdit { background: #fbfcfc; padding: 7px 11px; border: 1px solid #8b9da8; border-radius: 4px; }
+QPushButton:hover { background: #dce5e9; }
+QPushButton:focus, QComboBox:focus, QLineEdit:focus { border: 2px solid #356587; }
+QCheckBox:focus, QTabBar:focus { background: #dce5e9; }
+QPushButton:disabled { color: #5f6a70; background: #dce1e3; }
+QPushButton#primary { color: white; background: #324d5b; font-weight: bold; }
+QPushButton#primary:focus { border: 2px solid #99322d; }
+QPushButton#primary:disabled { background: #52636b; }
+'''
+
+
+class StudioPanel(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('유아 방송 작업대 · NewAI v1.1.0-dev')
+        self.setStyleSheet(STYLE)
+        self.config = read_config()
+        self.entries = {}
+        self.buttons = []
+        self.process = None
+        self.sequence = None
+        self.resume_key = None
+        self.finished_steps = set()
+        self.result = None
+        self.relay = None
+        self.stage = ''
+        self.output = ''
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 18, 24, 18)
+        layout.setSpacing(9)
+        layout.addWidget(self.label('NewAI v1.1.0-dev  /  리허설 전용', 'ribbon'))
+        layout.addWidget(self.label('유아 방송 작업대', 'title'))
+        layout.addWidget(self.label('모델을 준비한 뒤 연결을 시험하세요. 방송 답변은 한 건씩 승인한 뒤에만 내보내요.'))
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs, 1)
+        self.status = self.label('먼저 1. 모델에서 사용할 언어 모델을 준비해 주세요.', 'status')
+        self.status.setAccessibleName('설치 및 연결 상태')
+        layout.addWidget(self.status)
+        self.last_timing = self.label('')
+        self.last_timing.hide()
+        layout.addWidget(self.last_timing)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        self.progress.setAccessibleName('단계 진행 중')
+        self.progress.setTextVisible(False)
+        self.progress.hide()
+        layout.addWidget(self.progress)
+        self.stop = self.button(layout, '이 단계 중지', self.stop_task, managed=False)
+        self.stop.hide()
+        self.model_tab()
+        self.output_tab()
+        self.apps_tab()
+
+    @staticmethod
+    def label(text, style=''):
+        widget = QLabel(text)
+        widget.setObjectName(style)
+        widget.setTextFormat(Qt.TextFormat.PlainText)
+        widget.setWordWrap(True)
+        return widget
+
+    def tab(self, name, intro):
+        outer = QWidget()
+        frame = QVBoxLayout(outer)
+        frame.setContentsMargins(1, 3, 1, 3)
+        page = QWidget()
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(18, 17, 18, 12)
+        page_layout.addWidget(self.label(intro))
+        form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        page_layout.addLayout(form)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(page)
+        frame.addWidget(scroll, 1)
+        self.tabs.addTab(outer, name)
+        return page_layout, form, frame
+
+    def button(self, layout, text, action, *, primary=False, managed=True):
+        button = QPushButton(text)
+        if primary:
+            button.setObjectName('primary')
+        button.clicked.connect(lambda: self.call(action))
+        layout.addWidget(button)
+        if managed:
+            self.buttons.append(button)
+        return button
+
+    def call(self, action):
+        try:
+            action()
+        except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
+            self.status.setText(str(error) if isinstance(error, RuntimeError) else '작업을 마치지 못했어요. 설치 경로와 접근 권한을 확인해 주세요.')
+
+    def row(self, form, key, name, *, secret=False, choices=None):
+        value = self.config.get(key, '')
+        if choices:
+            widget = QComboBox()
+            for id_, choice in choices.items():
+                widget.addItem(choice['label'], id_)
+            widget.setCurrentIndex(widget.findData(value))
+        elif isinstance(value, bool):
+            widget = QCheckBox(name)
+            widget.setChecked(value)
+            form.addRow(widget)
+            self.entries[key] = widget
+            return widget
+        else:
+            widget = QLineEdit(value)
+            widget.setMaxLength(512)
+            if secret:
+                widget.setEchoMode(QLineEdit.EchoMode.Password)
+                widget.setAccessibleDescription('입력한 값은 화면에 표시하지 않아요.')
+        widget.setAccessibleName(name)
+        form.addRow(name, widget)
+        self.entries[key] = widget
+        return widget
+
+    def model_tab(self):
+        layout, form, footer = self.tab('1. 모델', '유아와 대화할 로컬 모델을 골라요. 설치가 중단되면 같은 버튼으로 다시 시도하세요.')
+        self.row(form, 'preset', '유아 언어 모델', choices=PRESETS)
+        self.row(form, 'debug', '개발 진단 기록 켜기')
+        form.addRow('게임 행동 모델', self.label('미연결 · 이 테스트판에는 포함되지 않아요.'))
+        layout.addWidget(self.label('OBS 음성이나 디스코드 음성도 쓸 거라면 해당 탭에서 먼저 켠 뒤 준비해 주세요.'))
+        self.button(layout, '유아 시험 답변 보기', lambda: self.check('model'))
+        self.button(layout, 'Node.js 설치 안내 열기', lambda: QDesktopServices.openUrl(QUrl('https://nodejs.org/en/download')))
+        layout.addStretch()
+        self.button(footer, '선택한 모델과 연결 도구 준비', self.prepare, primary=True)
+
+    def output_tab(self):
+        layout, form, footer = self.tab('2. 방송 출력', '같은 컴퓨터의 OBS·VTube Studio에 연결해요. OBS 연결 확인은 자막을 바꾸지 않아요.')
+        self.row(form, 'obs', 'OBS 자막 사용')
+        self.row(form, 'obs_port', 'OBS 포트')
+        self.row(form, 'obs_source', 'OBS 텍스트 소스 이름')
+        self.row(form, 'secret_obs', 'OBS 비밀번호', secret=True)
+        self.row(form, 'voice', '로컬 합성 음성 사용')
+        self.row(form, 'vts', 'VTube Studio 움직임 사용 (합성 음성 필요)')
+        self.row(form, 'vts_port', 'VTube Studio 포트')
+        self.row(form, 'video', 'YouTube 영상 ID (리허설은 비워 두기)')
+        self.button(layout, 'OBS 자막 연결 확인', lambda: self.check('obs'))
+        self.button(layout, '시험 문구 소리 내어 재생', lambda: self.check('sound'))
+        self.button(layout, 'VTube Studio 권한과 입력 확인', lambda: self.check('vts'))
+        self.button(layout, 'OBS 비밀번호 보관', lambda: self.keep('obs'))
+        self.button(layout, '보관한 OBS 비밀번호 지우기', lambda: self.forget('obs'))
+        layout.addStretch()
+        self.button(footer, '승인형 방송 리허설 열기', self.launch_relay, primary=True)
+
+    def apps_tab(self):
+        layout, form, footer = self.tab('3. 앱 연동', 'Ai-project를 쓰지 않아도 방송 리허설과 디스코드 봇을 실행할 수 있어요.')
+        self.row(form, 'ai_project', 'Ai-project 폴더')
+        self.row(form, 'secret_discord', '디스코드 봇 토큰', secret=True)
+        self.row(form, 'discord_voice', '디스코드 음성 사용')
+        self.button(layout, 'Ai-project 폴더 선택', self.choose)
+        self.button(layout, 'Ai-project에 선택 모듈 추가', self.install_module)
+        self.button(layout, '디스코드 개발자 포털 열기', lambda: QDesktopServices.openUrl(QUrl('https://discord.com/developers/applications')))
+        self.button(layout, '봇 토큰 확인 후 서버 초대 열기', lambda: self.check('discord'))
+        self.button(layout, '디스코드 봇 토큰 보관', lambda: self.keep('discord'))
+        self.button(layout, '보관한 디스코드 봇 토큰 지우기', lambda: self.forget('discord'))
+        layout.addStretch()
+        self.button(footer, '유아 디스코드 봇 시작', self.launch_discord, primary=True)
+
+    def values(self):
+        values = {}
+        for key in self.config:
+            widget = self.entries[key]
+            values[key] = (widget.isChecked() if isinstance(widget, QCheckBox) else widget.currentData()
+                           if isinstance(widget, QComboBox) else widget.text().strip())
+        return values
+
+    def save(self):
+        config = self.values()
+        write_config(config)
+        return config
+
+    def secret(self, kind):
+        value = self.entries[f'secret_{kind}'].text().strip()
+        if value:
+            return value
+        try:
+            return credential(kind)
+        except RuntimeError:
+            return ''
+
+    def keep(self, kind):
+        widget = self.entries[f'secret_{kind}']
+        if not (value := widget.text().strip()):
+            raise RuntimeError('먼저 비밀값을 입력해 주세요.')
+        credential(kind, value=value)
+        widget.clear()
+        self.status.setText('이 컴퓨터의 비밀 보관함에 저장했어요. 설정 파일에는 남기지 않았어요.')
+
+    def forget(self, kind):
+        if QMessageBox.question(self, '비밀 보관함', '보관한 비밀값을 이 컴퓨터에서 지울까요?',
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        credential(kind, remove=True)
+        self.entries[f'secret_{kind}'].clear()
+        self.status.setText('보관함에서 비밀값을 지웠어요.')
+
+    def choose(self):
+        if folder := QFileDialog.getExistingDirectory(self, 'Ai-project 폴더 선택'):
+            self.entries['ai_project'].setText(folder)
+            self.save()
+
+    def install_module(self):
+        if not (folder := self.save()['ai_project']):
+            raise RuntimeError('먼저 Ai-project 폴더를 선택하세요.')
+        try:
+            install(Path(folder), versioned=True)
+        except FileExistsError:
+            raise RuntimeError('같은 이름의 다른 모듈이 이미 있어요. 기존 파일은 덮어쓰지 않았어요.') from None
+        self.status.setText('유아 dev 모듈을 추가했어요. Ai-project의 기존 파일과 설정은 그대로예요.')
+
+    def environ(self, config, kind=''):
+        env = runtime_env(config)
+        if kind in SECRETS:
+            env[SECRETS[kind]] = self.secret(kind)
+        if kind == 'discord' and not env[SECRETS[kind]]:
+            raise RuntimeError('디스코드 개발자 포털의 봇 토큰을 입력해 주세요.')
+        return env
+
+    def busy(self, value):
+        for button in self.buttons:
+            button.setEnabled(not value)
+        for widget in self.entries.values():
+            widget.setEnabled(not value)
+        self.progress.setVisible(value)
+        self.stop.setVisible(value)
+
+    def prepare(self):
+        config = self.save()
+        if self.relay and self.relay.poll() is None:
+            raise RuntimeError('먼저 열려 있는 방송 리허설을 중지해 주세요.')
+        key = (config['preset'], config['voice'], config['discord_voice'])
+        if key != self.resume_key or not runtime_python().is_file():
+            self.finished_steps.clear()
+        self.resume_key = key
+        self.sequence = iter(prepare_steps(config))
+        self.sequence_env = self.environ(config)
+        self.next_step()
+
+    def next_step(self):
+        try:
+            stage, command = next(step for step in self.sequence if step[0] not in self.finished_steps)
+        except StopIteration:
+            self.sequence = None
+            self.finished_steps.clear()
+            self.status.setText('준비했어요. 유아 시험 답변을 보거나 방송 연결을 확인하세요.')
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+            self.sequence = None
+            raise RuntimeError(str(error) if isinstance(error, RuntimeError) else '설치 도구를 열지 못했어요.') from None
+        else:
+            self.start(stage, command, self.sequence_env)
+
+    def checked_python(self):
+        python = runtime_python()
+        if not python.is_file():
+            raise RuntimeError('먼저 모델 탭에서 실행 도구를 준비해 주세요.')
+        return str(python)
+
+    def check(self, kind):
+        config = self.save()
+        env = self.environ(config, kind)
+        if kind == 'vts':
+            label = 'VTube Studio에서 NewAI 플러그인 허용을 선택해 주세요.'
+        else:
+            label = '선택한 항목을 점검하는 중이에요.'
+
+        def result(code, output):
+            if kind == 'discord' and code == 0:
+                QDesktopServices.openUrl(QUrl(discord_invite(output, config['discord_voice'])))
+                self.status.setText('서버 초대 페이지를 열었어요. 대상 서버의 관리자가 허용해 주세요.')
+            else:
+                self.status.setText(output or '점검하지 못했어요. 선택한 모델과 연결 설정을 확인해 주세요.')
+
+        self.start(label, [self.checked_python(), str(HERE / 'ua_studio_task.py'), kind], env, callback=result)
+
+    def launch_discord(self):
+        config = self.save()
+        self.checked_python()
+        self.start('디스코드 봇 시작 중', [available_node(), str(ROOT / 'index.js')], self.environ(config, 'discord'), live=True)
+        self.stop.setText('디스코드 봇 중지')
+
+    def launch_relay(self):
+        if self.relay and self.relay.poll() is None:
+            raise RuntimeError('리허설 창이 이미 열려 있어요. 그 창에서 Ctrl+C를 누르면 중지할 수 있어요.')
+        config = self.save()
+        flags = [f'--{key}' for key in ('obs', 'voice', 'vts') if config[key]]
+        if config['vts'] and not config['voice']:
+            raise RuntimeError('VTube Studio 움직임을 쓰려면 로컬 합성 음성을 켜 주세요.')
+        if video := self.entries['video'].text().strip():
+            if not re.fullmatch(r'[A-Za-z0-9_-]{11}', video):
+                raise RuntimeError('YouTube 주소 대신 영상 ID 11글자를 넣어 주세요.')
+            flags.extend(['--video-id', video])
+        args = [self.checked_python(), str(HERE / 'ua_broadcast.py'), *flags]
+        options = {'creationflags': subprocess.CREATE_NEW_CONSOLE} if os.name == 'nt' else {}
+        if os.name != 'nt':
+            if not (terminal := shutil.which('x-terminal-emulator')):
+                raise RuntimeError('이 시스템에서는 동봉 안내의 콘솔 실행 방법을 사용해 주세요.')
+            args = [terminal, '-e', *args]
+        self.relay = subprocess.Popen(args, cwd=ROOT, env=self.environ(config, 'obs' if config['obs'] else ''), **options)
+        self.status.setText('리허설 창을 열었어요. 공개할 답을 검토한 뒤 ‘공개’를 입력하세요. Ctrl+C로 중지해요.')
+
+    def start(self, stage, command, env, callback=None, *, live=False):
+        process = QProcess(self)
+        if os.name == 'nt':
+            command = [sys.executable, str(HERE / 'ua_windows_job.py'), *command]
+        else:
+            process.setUnixProcessParameters(QProcess.UnixProcessFlag.CreateNewSession)
+        self.process, self.stage, self.result, self.output = process, stage, callback, ''
+        qenv = QProcessEnvironment()
+        for key, value in env.items():
+            qenv.insert(key, value)
+        process.setProcessEnvironment(qenv)
+        process.setWorkingDirectory(str(ROOT))
+        self.last_timing.hide()
+        if env.get('NEWAI_LOG') == 'debug':
+            def timing():
+                for line in bytes(process.readAllStandardError()).splitlines():
+                    try:
+                        values = json.loads(line)
+                        if values.get('newai') not in ('answer', 'voice_timing', 'voice_warm', 'tts_warm'):
+                            continue
+                        ms = values.get('total_ms', values.get('ms'))
+                        if type(ms) is int and 0 <= ms <= 3_600_000:
+                            self.last_timing.setText(f'개발 진단 · 최근 처리 시간 {ms:,} ms')
+                            self.last_timing.show()
+                    except (ValueError, AttributeError):
+                        continue
+
+            process.readyReadStandardError.connect(timing)
+        else:
+            process.setStandardErrorFile(QProcess.nullDevice())
+
+        def read():
+            data = bytes(process.readAllStandardOutput()).decode('utf-8', 'replace')
+            if callback:
+                self.output = (self.output + data)[-2048:]
+            if live and 'NewAI 봇이 준비됐어요.' in data:
+                self.status.setText('유아 봇이 준비됐어요. 서버 채널에서 봇을 멘션해 질문하세요.')
+
+        process.readyReadStandardOutput.connect(read)
+        process.finished.connect(lambda code, _: (read(), self.finished(process, code, live)))
+        process.errorOccurred.connect(lambda error: self.finished(process, -1, live) if error == QProcess.ProcessError.FailedToStart else None)
+        self.busy(True)
+        self.stop.setText('이 단계 중지')
+        self.status.setText(stage)
+        process.start(command[0], command[1:])
+
+    def finished(self, process, code, live):
+        if self.process is not process:
+            return
+        self.process = None
+        process.deleteLater()
+        self.busy(False)
+        if code == 0 and self.sequence:
+            self.finished_steps.add(self.stage)
+            self.call(self.next_step)
+        elif self.result:
+            self.call(lambda: self.result(code, self.output.strip()))
+        else:
+            self.sequence = None
+            if live:
+                self.status.setText('디스코드 봇이 종료됐어요. 예기치 않게 종료됐다면 토큰과 모델을 확인하세요.')
+            else:
+                self.status.setText(f'‘{self.stage}’ 단계에서 멈췄어요. 연결이나 설치 상태를 확인하고 다시 시도해 주세요.')
+
+    def stop_task(self):
+        self.sequence = self.result = None
+        if self.process:
+            if os.name != 'nt' and self.process.processId():
+                try:
+                    os.killpg(self.process.processId(), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            self.process.kill()
+
+    def closeEvent(self, event):
+        try:
+            self.save()
+        except OSError:
+            pass
+        self.stop_task()
+        if self.process:
+            self.process.waitForFinished(1200)
+        super().closeEvent(event)
+
+
+def create_panel(parent=None):
+    """Optional entry point for a future Ai Studio settings-page loader."""
+    return StudioPanel(parent)
+
+
+if __name__ == '__main__':
+    app = QApplication(sys.argv)
+    window = create_panel()
+    window.resize(660, 760)
+    window.show()
+    if '--smoke' in sys.argv:
+        for index in range(window.tabs.count()):
+            window.tabs.setCurrentIndex(index)
+            app.processEvents()
+        sys.exit(0 if window.tabs.count() == 3 and window.isVisible() else 1)
+    sys.exit(app.exec())

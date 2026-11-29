@@ -1,5 +1,7 @@
 # 유아(U.A.)의 캐릭터 학습과 방송 리허설
 
+이 문서는 이전 실험의 기록입니다. 최신 설치·평가와 사용자가 확인한 이전 OBS 자막/음성 테스트는 [v1.1.0-dev 보고서](ua-dev-report.md)를 참고하세요.
+
 ## 왜 유아를 추가했나요?
 
 [「방송하는 AI 버튜버 만들기 (Ai project)」 영상 설명](https://www.youtube.com/watch?v=LApZVb76Qj4)은 직접 AI 버튜버를 만드는 시도를 채널의 새 출발로 기록하려는 취지를 밝힙니다. [Ai-project README](https://github.com/NewLandTV/Ai-project/blob/e981415aa4bf604d736b6a799b27f12583e7355a/README.md)는 목표를 ‘누구나 자신이 원하는 AI 버튜버를 만들어 실제 방송까지 하기’로 설명합니다. 유아를 NewAI에 추가한 이유는 디스코드 응답을 넘어, 같은 캐릭터로 시청자를 맞이하고 운영자가 답변을 공개하기 전에 확인할 수 있는 리허설을 만들기 위해서입니다.

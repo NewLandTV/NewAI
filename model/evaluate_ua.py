@@ -46,7 +46,7 @@ def paired(cases, base, adapter, quantization):
 
 def gguf(cases, persona=False):
     script = Path(__file__).with_name('gguf-context.mjs')
-    command = 'serve-ua' if persona else 'serve'
+    command = 'serve-ua-v1' if persona else 'serve'
     with subprocess.Popen(['node', str(script), command], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding='utf-8') as proc:
         try:

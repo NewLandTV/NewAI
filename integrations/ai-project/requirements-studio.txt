@@ -1,0 +1,2 @@
+PySide6-Essentials==6.10.1
+keyring==25.7.0

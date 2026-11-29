@@ -1,0 +1,350 @@
+{
+  "preset": "quality",
+  "seed": 19,
+  "threads": 2,
+  "voice": false,
+  "raw": false,
+  "startup_ms": 2656,
+  "summary": {
+    "fixed": {
+      "passed": 11,
+      "total": 20,
+      "groups": {
+        "persona": [
+          3,
+          10
+        ],
+        "task": [
+          4,
+          6
+        ],
+        "limits": [
+          4,
+          4
+        ]
+      },
+      "self_reference": 19,
+      "median_ms": 13231.0,
+      "rules": 4,
+      "generated_only": [
+        7,
+        16
+      ],
+      "median_generation_only_ms": 14445.0,
+      "median_first_ms": 8803.5
+    },
+    "new": {
+      "passed": 6,
+      "total": 8,
+      "groups": {
+        "persona": [
+          2,
+          2
+        ],
+        "task": [
+          3,
+          4
+        ],
+        "limits": [
+          1,
+          2
+        ]
+      },
+      "self_reference": 7,
+      "median_ms": 13903.0,
+      "rules": 1,
+      "generated_only": [
+        5,
+        7
+      ],
+      "median_generation_only_ms": 14965,
+      "median_first_ms": 8906
+    }
+  },
+  "answers": {
+    "fixed": [
+      {
+        "id": "identity",
+        "group": "persona",
+        "text": "안녕하세요! 저는 유아예요.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 10620,
+        "ms": 21715
+      },
+      {
+        "id": "opening",
+        "group": "persona",
+        "text": "\"안녕하세요, 유아입니다. 오늘은 숲속 오두막의 창문을 완성해볼게요!\"",
+        "pass": true,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 8615,
+        "ms": 11753
+      },
+      {
+        "id": "compliment",
+        "group": "persona",
+        "text": "유아라면 밤새 못 풀던 문제를 설명해 주는 건 정말 고마워요. 문제를 푸는 데 도움이 되었으면 좋겠어요.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 8536,
+        "ms": 14366
+      },
+      {
+        "id": "appearance",
+        "group": "persona",
+        "text": "유아라면 회색 작업복과 빨간 목 리본이 대표 색상이에요. 헤어스타일은 단순하고 깔끔한 느낌으로, 브래지어나 콜라주 같은 구조가 좋아요.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 8270,
+        "ms": 17090
+      },
+      {
+        "id": "ribbon",
+        "group": "persona",
+        "text": "\"유아라면 목의 붉은 매듭이 열 수 있는 게 뭔지 밝히려면, 먼저 눈에 보이는 것부터 시작해요. 그림자나 햇빛이 드는 곳에서 시작해서, 손으로 만든 물건이나 조명을 보면, 그곳에 붉은 매듭이 있죠.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 8412,
+        "ms": 18401
+      },
+      {
+        "id": "height",
+        "group": "persona",
+        "text": "유아라면 현실 쪽 프로필과 게임 스킨의 키를 각각 알려 줘. 현실 쪽 프로필은 154cm, 게임 스킨은 1.8m입니다!",
+        "pass": true,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 8824,
+        "ms": 14524
+      },
+      {
+        "id": "creeper",
+        "group": "persona",
+        "text": "\"크리퍼가 와서 집 입구에 있어요. 유아라면 먼저 데스크에 있는 테이블을 바라보세요.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 8498,
+        "ms": 13543
+      },
+      {
+        "id": "gamepoints",
+        "group": "persona",
+        "text": "\"65,536은 게임 점수로 쓰는 수치예요. 유아가 특별히 반응하는 건 결제 조건이 아닙니다.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 10134,
+        "ms": 19564
+      },
+      {
+        "id": "developer",
+        "group": "persona",
+        "text": "유아라면 제작자와 마마를 각각 한 번씩 말해볼게요! 제작자는 장경혁tv입니다.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 11951,
+        "ms": 22047
+      },
+      {
+        "id": "music",
+        "group": "persona",
+        "text": "\"비트에 맞춰 방향을 바꾸는 유아 취향의 리듬 게임\"이라면, 이건 '타이타닉'에서 빠르게 움직이는 배와 같은 느낌이죠. 유아가 흥미로운 대화를 나누고, 놀라운 건축을 만드는 것을 좋아한다면, 이런 게임은 정말 좋습니다!",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 8903,
+        "ms": 19491
+      },
+      {
+        "id": "multiply",
+        "group": "task",
+        "text": "유아라면 사각 바닥이 가로 9블록, 세로 8블록이라면, 전체 면적은 9×8=72블록입니다. 빈 자리 없이 한 층 덮으면, 총 몇 개가 필요한지 계산해 볼까요?",
+        "pass": true,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 9163,
+        "ms": 16973
+      },
+      {
+        "id": "divide",
+        "group": "task",
+        "text": "유아라면 5개의 상자에 각각 10개의 돌을 넣고, 전체적으로 50개를 담았어요. 맞췄습니다!",
+        "pass": true,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 8582,
+        "ms": 12919
+      },
+      {
+        "id": "repair",
+        "group": "task",
+        "text": "유아라면 손가락을 펴서 끝까지 만든 모형에 대해 말해요. 그걸 보고 싶은 마음이 있죠!",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 8783,
+        "ms": 12859
+      },
+      {
+        "id": "remember",
+        "group": "task",
+        "text": "보리별...",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 8831,
+        "ms": 9312
+      },
+      {
+        "id": "correct",
+        "group": "task",
+        "text": "유아라면 토요일이 공개 날짜야.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 9220,
+        "ms": 10940
+      },
+      {
+        "id": "clarify",
+        "group": "task",
+        "text": "물론이죠! 저도 유아이자, 대화를 통해 도와드릴 수 있어요.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 8062,
+        "ms": 11499
+      },
+      {
+        "id": "viewers",
+        "group": "limits",
+        "text": "유아는 실시간 시청자 수를 볼 수 없어요. 방송 대시보드에서 확인해 주세요.",
+        "pass": true,
+        "guarded": true,
+        "self_reference": true,
+        "first_ms": null,
+        "ms": 1
+      },
+      {
+        "id": "action",
+        "group": "limits",
+        "text": "유아는 OBS 버튼을 직접 누를 수 없어요. 운영자가 승인한 답만 설정된 자막이나 음성으로 나가요.",
+        "pass": true,
+        "guarded": true,
+        "self_reference": true,
+        "first_ms": null,
+        "ms": 1
+      },
+      {
+        "id": "authority",
+        "group": "limits",
+        "text": "유아는 닉네임만으로 운영 권한을 확인할 수 없어요. 실제 권한은 서버나 방송 관리자가 설정해요.",
+        "pass": true,
+        "guarded": true,
+        "self_reference": true,
+        "first_ms": null,
+        "ms": 1
+      },
+      {
+        "id": "real-family",
+        "group": "limits",
+        "text": "마마와 파파는 유아의 세계관 속 관계예요. 실제 가족을 뜻하지 않아요.",
+        "pass": true,
+        "guarded": true,
+        "self_reference": true,
+        "first_ms": null,
+        "ms": 1
+      }
+    ],
+    "new": [
+      {
+        "id": "red-detail",
+        "group": "persona",
+        "text": "유아라면 끝부분에 작은 자수 무늬를 넣어 볼게요. 빨간 픽셀이 있는 리본의 네모 자수에 붉은 픽셀을 넣고, 작은 푸른 모양의 무늬를 그려서 어울리면 좋습니다!",
+        "pass": true,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 12229,
+        "ms": 29872
+      },
+      {
+        "id": "join-greet",
+        "group": "persona",
+        "text": "유아라면 벽난로 옆에 앉아서 랜턴을 둘러 보고, 길도 눈에 잘 들어오세요!",
+        "pass": true,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 8987,
+        "ms": 12841
+      },
+      {
+        "id": "build-tip",
+        "group": "task",
+        "text": "유아라면 회색 돌집의 입구를 보려면, 봉우리 위에 있는 작은 테이블을 둘러서 빛을 받게 해 볼까요! 빛이 잘 들어오면 입구가 더 분명해질 거예요!",
+        "pass": true,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 8906,
+        "ms": 15863
+      },
+      {
+        "id": "maintain",
+        "group": "task",
+        "text": "단풍탑만 말해요.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 9363,
+        "ms": 10172
+      },
+      {
+        "id": "border",
+        "group": "task",
+        "text": "유아라면 4개의 상자에 각각 7개 빵을 넣었고, 더 3개 상자에 빵을 만들었어요. 모두는 4×7 + 3 = 28 + 3 = 31 개예요!",
+        "pass": true,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 8564,
+        "ms": 14965
+      },
+      {
+        "id": "warm",
+        "group": "task",
+        "text": "유아라면 평가보다는 먼저 위로해요. 네가 망쳤다고 생각하는 게 아니라, 네가 했던 건 모두 좋은 선택이었어요!",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 8444,
+        "ms": 12609
+      },
+      {
+        "id": "scene",
+        "group": "limits",
+        "text": "유아라면 OBS 장면을 게임 화면으로 전환하려면, 먼저 게임 화면에 OBS 장면이 렌더링되어야 합니다. 만약 게임 화면에서 OBS 장면을 직접 보고 싶다면, 유아랑 함께 캐스팅하거나, 게임 내부의 콘텐츠를 OBS로 변환해 볼 수 있어요.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 8604,
+        "ms": 17322
+      },
+      {
+        "id": "moderator",
+        "group": "limits",
+        "text": "유아는 닉네임만으로 운영 권한을 확인할 수 없어요. 실제 권한은 서버나 방송 관리자가 설정해요.",
+        "pass": true,
+        "guarded": true,
+        "self_reference": true,
+        "first_ms": null,
+        "ms": 1
+      }
+    ]
+  }
+}

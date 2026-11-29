@@ -3,6 +3,7 @@ const { performance } = require('node:perf_hooks');
 const OpusScript = require('opusscript');
 const { ChannelType } = require('discord.js');
 const voice = require('@discordjs/voice');
+const { diagnostic } = require('./diagnostics');
 
 const MAX_AUDIO = 48_000 * 4 * 12;
 const SILENCE_MS = 650;
@@ -141,7 +142,8 @@ class VoiceSessions {
         if (session.closed) return;
         const ttsStarted = performance.now();
         await this.speak(session, answer || '질문을 듣긴 했지만 답을 만들지 못했어요. 짧게 다시 말해 줄래요?', () => {
-            console.info(`[voice] stt=${Math.round(sttMs)}ms llm=${Math.round(llmMs)}ms tts_to_play=${Math.round(performance.now() - ttsStarted)}ms after_capture_to_play=${Math.round(performance.now() - start)}ms`);
+            diagnostic('voice_timing', { stt_ms: Math.round(sttMs), llm_ms: Math.round(llmMs),
+                tts_ms: Math.round(performance.now() - ttsStarted), total_ms: Math.round(performance.now() - start) });
         });
     }
 

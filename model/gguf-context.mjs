@@ -4,6 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getLlama, LlamaCompletion, LlamaLogLevel } from 'node-llama-cpp';
+import { shortUA, UA_SYSTEM, uaBoundary } from './ua-persona.mjs';
+
+const presets = JSON.parse(await readFile(new URL('./ua-presets.json', import.meta.url), 'utf8'));
 
 const PREAMBLE = `당신은 NewAI라는 한국어 대화 도우미예요. 앞 대화의 사실과 최근에 바뀐 제약을 반영하세요.
 감정에는 먼저 짧게 공감하고, 꾸짖지 말고 오늘 할 수 있는 작은 도움을 제안하세요.
@@ -42,7 +45,9 @@ export function policy(prompt, history) {
 
 export function formatPrompt(prompt, history, voice, persona = false) {
     const role = (name, text) => `<|im_start|>${name}\n${text}<|im_end|>\n`;
-    const system = (persona ? UA_PREAMBLE : PREAMBLE) + (voice ? '\n음성 답변이므로 한두 문장으로 말하고 마크다운은 쓰지 마세요.' : '');
+    const dev = persona === 'dev';
+    const system = (dev ? UA_SYSTEM : persona ? UA_PREAMBLE : PREAMBLE) + (voice ?
+        (dev ? '\n말로 듣기 좋은 짧은 두 문장 이내로 답하세요.' : '\n음성 답변이므로 한두 문장으로 말하고 마크다운은 쓰지 마세요.') : '');
     return role('system', system) + history.map(pair => role('user', clean(pair.user)) +
         role('assistant', clean(pair.assistant))).join('') + role('user', clean(prompt)) +
         `<|im_start|>assistant\n${THINK_END}`;
@@ -54,10 +59,15 @@ function textOnly(value, maximum) {
     return last && last.index > text.length * .52 ? text.slice(0, last.index + 1) : text;
 }
 
-export async function openModel(filename = process.env.NEWAI_GGUF || path.join(
-    process.env.NEWAI_MODEL_ROOT || path.join(os.homedir(), '.cache', 'newai'), 'context', 'Qwen3-1.7B-Q4_K_M.gguf'), {
-    persona = false,
-} = {}) {
+export function modelPath(preset = 'quality') {
+    if (!Object.hasOwn(presets, preset)) throw new Error('지원하지 않는 유아 모델 선택이에요.');
+    const { pack, file } = presets[preset];
+    return path.join(process.env.NEWAI_MODEL_ROOT || path.join(os.homedir(), '.cache', 'newai'), pack, file);
+}
+
+export async function openModel(filename, { persona = false, guardedUA = true } = {}) {
+    const dev = persona === 'dev';
+    filename ??= process.env.NEWAI_GGUF || modelPath(dev ? (process.env.NEWAI_UA_PRESET || 'quality') : 'quality');
     const gpu = process.env.NEWAI_GPU === 'auto' ? 'auto' : false;
     const llama = await getLlama({ gpu, build: 'never', logLevel: LlamaLogLevel.error });
     const model = await llama.loadModel({ modelPath: filename });
@@ -68,11 +78,12 @@ export async function openModel(filename = process.env.NEWAI_GGUF || path.join(
     return {
         close: async () => { await context.dispose(); await model.dispose(); await llama.dispose(); },
         async answer(request, seed) {
+            const start = performance.now();
             const prompt = clean(request.prompt);
             if (!prompt) throw new Error('invalid prompt');
             const history = (Array.isArray(request.history) ? request.history.slice(-3) : [])
                 .flatMap(pair => clean(pair?.user) && clean(pair?.assistant) ? [{ user: clean(pair.user), assistant: clean(pair.assistant) }] : []);
-            const guarded = policy(prompt, history);
+            const guarded = (dev && guardedUA && uaBoundary(prompt)) || policy(prompt, history);
             if (guarded) return { text: guarded, guarded: true };
             let tokens;
             do {
@@ -81,10 +92,14 @@ export async function openModel(filename = process.env.NEWAI_GGUF || path.join(
             if (tokens.length > 1650) return { text: '질문에서 가장 궁금한 부분을 한두 문장으로 좁혀 줄래요?', guarded: true };
             const signal = AbortSignal.timeout(request.voice ? DEADLINE.voice : DEADLINE.text);
             try {
-                const text = await completion.generateCompletion(tokens, { maxTokens: request.voice ? 75 : 130,
-                    seed, temperature: .7, topP: .8, topK: 20, repeatPenalty: { penalty: 1.1 },
+                let first;
+                const text = await completion.generateCompletion(tokens, { maxTokens: dev ? (request.voice ? 54 : 92) : (request.voice ? 75 : 130),
+                    onTextChunk: chunk => { if (first == null && chunk.trim()) first = Math.round(performance.now() - start); },
+                    seed, temperature: dev ? .52 : .7, topP: .8, topK: 20, repeatPenalty: { penalty: 1.1 },
                     customStopTriggers: STOP, disableContextShift: true, signal });
-                return { text: textOnly(text, request.voice ? 180 : 800), guarded: false };
+                const raw = textOnly(text, request.voice ? 180 : 800);
+                return { text: dev ? shortUA(raw, request.voice ? 105 : 220) : raw, guarded: false,
+                    first_ms: first ?? null, generation_ms: Math.round(performance.now() - start) };
             } catch (error) {
                 if (!signal.aborted) throw error;
                 return { text: '', guarded: false, timed_out: true };
@@ -98,7 +113,8 @@ export async function openModel(filename = process.env.NEWAI_GGUF || path.join(
 
 async function main() {
     const [command = 'serve', arg] = process.argv.slice(2);
-    const model = await openModel(undefined, { persona: ['serve-ua', 'ask-ua'].includes(command) });
+    const persona = command === 'serve-ua-v1' ? true : ['serve-ua', 'ask-ua', 'serve-ua-raw'].includes(command) ? 'dev' : false;
+    const model = await openModel(undefined, { persona, guardedUA: command !== 'serve-ua-raw' });
     const show = item => console.log(JSON.stringify(item));
     try {
         if (command === 'ask' || command === 'ask-ua') {
@@ -119,7 +135,7 @@ async function main() {
                     const input = JSON.parse(line);
                     const result = await model.answer(input, Number.isInteger(input.seed) ? input.seed : undefined);
                     show(result.timed_out ? { type: 'answer', error: 'generation_timed_out' } :
-                        { type: 'answer', text: result.text });
+                        { type: 'answer', ...result });
                 } catch {
                     show({ type: 'answer', error: 'generation_failed' });
                 }
