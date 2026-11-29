@@ -1,0 +1,106 @@
+{
+  "audio": "ffplay with SDL dummy output",
+  "handoff": "first PCM handed to playback process, not heard audio",
+  "total": "player exit after final PCM",
+  "runs": [
+    {
+      "mode": "legacy-full",
+      "startup_ms": 2895,
+      "median_handoff_ms": 10847,
+      "median_total_ms": 18437,
+      "median_dummy_audio_clock_ms": 11000,
+      "samples": [
+        {
+          "sample": "안녕하세요, 유아예요. 오늘은 돌집 입구에 랜턴을 달아 볼게요.",
+          "chars": 35,
+          "pieces": 1,
+          "dummy_audio_clock_ms": 7558,
+          "first_ms": 7405,
+          "total_ms": 12669
+        },
+        {
+          "sample": "방송이 많이 떨렸겠어요. 처음부터 완벽하지 않아도 괜찮아요. 오늘 여기까지 온 것만으로도 충분해요.",
+          "chars": 55,
+          "pieces": 1,
+          "dummy_audio_clock_ms": 11000,
+          "first_ms": 10847,
+          "total_ms": 18437
+        },
+        {
+          "sample": "유아라면 길의 모서리에 횃불을 세울래요. 돌벽과 대비되는 나무 기둥을 입구 양쪽에 놓으면 먼 곳에서도 찾기 쉬워요.",
+          "chars": 64,
+          "pieces": 1,
+          "dummy_audio_clock_ms": 12662,
+          "first_ms": 12507,
+          "total_ms": 20911
+        }
+      ]
+    },
+    {
+      "mode": "warm-full",
+      "startup_ms": 3506,
+      "median_handoff_ms": 11837,
+      "median_total_ms": 19431,
+      "median_dummy_audio_clock_ms": 11990,
+      "samples": [
+        {
+          "sample": "안녕하세요, 유아예요. 오늘은 돌집 입구에 랜턴을 달아 볼게요.",
+          "chars": 35,
+          "pieces": 1,
+          "dummy_audio_clock_ms": 8445,
+          "first_ms": 8282,
+          "total_ms": 13558
+        },
+        {
+          "sample": "방송이 많이 떨렸겠어요. 처음부터 완벽하지 않아도 괜찮아요. 오늘 여기까지 온 것만으로도 충분해요.",
+          "chars": 55,
+          "pieces": 1,
+          "dummy_audio_clock_ms": 11990,
+          "first_ms": 11837,
+          "total_ms": 19431
+        },
+        {
+          "sample": "유아라면 길의 모서리에 횃불을 세울래요. 돌벽과 대비되는 나무 기둥을 입구 양쪽에 놓으면 먼 곳에서도 찾기 쉬워요.",
+          "chars": 64,
+          "pieces": 1,
+          "dummy_audio_clock_ms": 12014,
+          "first_ms": 11846,
+          "total_ms": 20262
+        }
+      ]
+    },
+    {
+      "mode": "warm-split",
+      "startup_ms": 3206,
+      "median_handoff_ms": 3657,
+      "median_total_ms": 19244,
+      "median_dummy_audio_clock_ms": 3799,
+      "samples": [
+        {
+          "sample": "안녕하세요, 유아예요. 오늘은 돌집 입구에 랜턴을 달아 볼게요.",
+          "chars": 35,
+          "pieces": 2,
+          "dummy_audio_clock_ms": 3741,
+          "first_ms": 3596,
+          "total_ms": 13231
+        },
+        {
+          "sample": "방송이 많이 떨렸겠어요. 처음부터 완벽하지 않아도 괜찮아요. 오늘 여기까지 온 것만으로도 충분해요.",
+          "chars": 55,
+          "pieces": 2,
+          "dummy_audio_clock_ms": 3799,
+          "first_ms": 3657,
+          "total_ms": 19244
+        },
+        {
+          "sample": "유아라면 길의 모서리에 횃불을 세울래요. 돌벽과 대비되는 나무 기둥을 입구 양쪽에 놓으면 먼 곳에서도 찾기 쉬워요.",
+          "chars": 64,
+          "pieces": 2,
+          "dummy_audio_clock_ms": 5182,
+          "first_ms": 5033,
+          "total_ms": 21777
+        }
+      ]
+    }
+  ]
+}
