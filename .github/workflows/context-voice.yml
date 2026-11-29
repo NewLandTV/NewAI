@@ -29,6 +29,8 @@ jobs:
   windows-voice-runtime-smoke:
     runs-on: windows-latest
     timeout-minutes: 12
+    env:
+      PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
