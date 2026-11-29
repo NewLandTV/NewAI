@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline';
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -83,7 +83,7 @@ export async function openModel(filename, { persona = false, guardedUA = true } 
         async answer(request, seed) {
             const start = performance.now();
             const prompt = clean(request.prompt);
-            if (!prompt) throw new Error('invalid prompt');
+            if (!prompt) return { text: '', guarded: true };
             const history = (Array.isArray(request.history) ? request.history.slice(-3) : [])
                 .flatMap(pair => clean(pair?.user) && clean(pair?.assistant) ? [{ user: clean(pair.user), assistant: clean(pair.assistant) }] : []);
             const guarded = (dev && guardedUA && uaBoundary(prompt)) || policy(prompt, history);
@@ -117,8 +117,20 @@ export async function openModel(filename, { persona = false, guardedUA = true } 
 async function main() {
     const [command = 'serve', arg] = process.argv.slice(2);
     const persona = command === 'serve-ua-v1' ? true : ['serve-ua', 'ask-ua', 'serve-ua-raw'].includes(command) ? 'dev' : false;
-    const model = await openModel(undefined, { persona, guardedUA: command !== 'serve-ua-raw' });
     const show = item => console.log(JSON.stringify(item));
+    let model, stage = 'model_start_failed';
+    try {
+        const filename = process.env.NEWAI_GGUF || modelPath(persona === 'dev' ? (process.env.NEWAI_UA_PRESET || 'quality') : 'quality');
+        stage = 'model_files';
+        await access(filename);
+        stage = 'model_start_failed';
+        model = await openModel(filename, { persona, guardedUA: command !== 'serve-ua-raw' });
+    } catch {
+        if (command.startsWith('serve')) show({ type: 'ready', error: stage });
+        else console.error(stage === 'model_files' ? '선택한 GGUF 파일을 찾지 못했어요.' : 'GGUF 모델을 열지 못했어요.');
+        process.exitCode = 1;
+        return;
+    }
     try {
         if (command === 'ask' || command === 'ask-ua') {
             const result = await model.answer({ prompt: arg }, 42);
@@ -148,5 +160,5 @@ async function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-    main().catch(error => { console.error(`로컬 GGUF 실행 실패: ${error.message}`); process.exitCode = 1; });
+    main().catch(() => { console.error('로컬 GGUF 실행을 마치지 못했어요.'); process.exitCode = 1; });
 }

@@ -40,12 +40,13 @@ QPushButton#primary:disabled { background: #52636b; }
 IDLE_CHOICES = {'normal': {'label': '보통'}, 'soft': {'label': '잔잔하게'}, 'off': {'label': '끔 · 립싱크만'}}
 AUTO_LINES = {f'[자동 출력] {text}': code for code, text in AUTO_MESSAGES.items()}
 MOTION_LINES = {f'[움직임] {text}': code for code, text in VTS_MESSAGES.items()}
+DISCORD_STATUS = json.loads((ROOT / 'discord-status.json').read_text(encoding='utf-8'))
 
 
 class StudioPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('유아 방송 작업대 · NewAI v1.2.0-dev')
+        self.setWindowTitle('NewAI 작업대 · v1.3.0-dev')
         self.setStyleSheet(STYLE)
         self.config = read_config()
         self.entries = {}
@@ -63,18 +64,17 @@ class StudioPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 18, 24, 18)
         layout.setSpacing(9)
-        layout.addWidget(self.label('NewAI v1.2.0-dev  /  사전 테스트판', 'ribbon'))
-        layout.addWidget(self.label('유아 방송 작업대', 'title'))
-        layout.addWidget(self.label('모델을 준비한 뒤 연결을 시험하세요. 방송은 수동 승인으로 시작하는 것이 기본이에요.'))
+        layout.addWidget(self.label('NewAI v1.3.0-dev  /  사전 테스트판', 'ribbon'))
+        layout.addWidget(self.label('NewAI 작업대', 'title'))
+        layout.addWidget(self.label('로컬 모델로 디스코드에서 대화하고, 필요할 때 방송 출력을 연결하세요.'))
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs, 1)
-        self.status = self.label('먼저 1. 모델에서 사용할 언어 모델을 준비해 주세요.', 'status')
+        self.status = self.label('처음 실행한다면 모델 탭에서 사용할 언어 모델을 준비해 주세요.', 'status')
         self.status.setAccessibleName('설치 및 연결 상태')
         layout.addWidget(self.status)
-        self.motion_status = self.label('')
-        self.motion_status.setAccessibleName('VTube Studio 움직임 상태')
-        self.motion_status.hide()
-        layout.addWidget(self.motion_status)
+        self.aux_status = self.label('')
+        self.aux_status.hide()
+        layout.addWidget(self.aux_status)
         self.last_timing = self.label('')
         self.last_timing.hide()
         layout.addWidget(self.last_timing)
@@ -86,6 +86,7 @@ class StudioPanel(QWidget):
         layout.addWidget(self.progress)
         self.stop = self.button(layout, '이 단계 중지', self.stop_task, managed=False)
         self.stop.hide()
+        self.discord_tab()
         self.model_tab()
         self.output_tab()
         self.apps_tab()
@@ -158,7 +159,7 @@ class StudioPanel(QWidget):
         return widget
 
     def model_tab(self):
-        layout, form, footer = self.tab('1. 모델', '유아와 대화할 로컬 모델을 골라요. 설치가 중단되면 같은 버튼으로 다시 시도하세요.')
+        layout, form, footer = self.tab('2. 모델', '유아와 대화할 로컬 모델을 골라요. 설치가 중단되면 같은 버튼으로 다시 시도하세요.')
         self.row(form, 'preset', '유아 언어 모델', choices=PRESETS)
         self.row(form, 'debug', '개발 진단 기록 켜기')
         form.addRow('게임 행동 모델', self.label('미연결 · 이 테스트판에는 포함되지 않아요.'))
@@ -169,7 +170,7 @@ class StudioPanel(QWidget):
         self.button(footer, '선택한 모델과 연결 도구 준비', self.prepare, primary=True)
 
     def output_tab(self):
-        layout, form, footer = self.tab('2. 방송 출력', '같은 컴퓨터의 OBS·VTube Studio에 연결해요. OBS 연결 확인은 자막을 바꾸지 않아요.')
+        layout, form, footer = self.tab('3. 방송 출력', '음성을 켜면 말하는 속도에 맞춰 자막이 나타나요. 음성을 끄면 승인된 답을 한 번에 표시해요.')
         self.row(form, 'obs', 'OBS 자막 사용')
         self.row(form, 'obs_port', 'OBS 포트')
         self.row(form, 'obs_source', 'OBS 텍스트 소스 이름')
@@ -193,19 +194,26 @@ class StudioPanel(QWidget):
         self.button(footer, '수동 승인으로 시작', self.launch_relay, primary=True)
         self.button(footer, '이번 연결에서 자동 출력', lambda: self.launch_relay(automatic=True))
 
-    def apps_tab(self):
-        layout, form, footer = self.tab('3. 앱 연동', 'Ai-project를 쓰지 않아도 방송 리허설과 디스코드 봇을 실행할 수 있어요.')
-        self.row(form, 'ai_project', 'Ai-project 폴더')
+    def discord_tab(self):
+        layout, form, footer = self.tab('1. 디스코드', '봇은 시작 명령을 보낸 사람의 말만 들어요. 녹음은 남기지 않고, 답변은 채널에 있는 사람이 함께 들어요.')
         self.row(form, 'secret_discord', '디스코드 봇 토큰', secret=True)
-        self.row(form, 'discord_voice', '디스코드 음성 사용')
-        self.button(layout, 'Ai-project 폴더 선택', self.choose)
-        self.button(layout, 'Ai-project에 선택 모듈 추가', self.install_module)
+        self.row(form, 'discord_voice', '음성 채널 대화 사용')
+        layout.addWidget(self.label('처음 실행하거나 음성을 켰다면 모델 탭에서 준비해 주세요. 봇이 준비된 뒤 음성 채널에 들어가 봇을 멘션하고 ‘음성 시작’을 보내세요.'))
+        self.button(layout, '로컬 텍스트 시험', lambda: self.check_discord('text'))
+        self.button(layout, '로컬 음성 인식·합성 시험', lambda: self.check_discord('voice'))
         self.button(layout, '디스코드 개발자 포털 열기', lambda: QDesktopServices.openUrl(QUrl('https://discord.com/developers/applications')))
         self.button(layout, '봇 토큰 확인 후 서버 초대 열기', lambda: self.check('discord'))
         self.button(layout, '디스코드 봇 토큰 보관', lambda: self.keep('discord'))
         self.button(layout, '보관한 디스코드 봇 토큰 지우기', lambda: self.forget('discord'))
         layout.addStretch()
         self.button(footer, '유아 디스코드 봇 시작', self.launch_discord, primary=True)
+
+    def apps_tab(self):
+        layout, form, _ = self.tab('4. 선택 연동', 'Ai-project는 별도로 사용하는 경우에만 연결하세요. 디스코드와 방송 출력에는 필요하지 않아요.')
+        self.row(form, 'ai_project', 'Ai-project 폴더')
+        self.button(layout, 'Ai-project 폴더 선택', self.choose)
+        self.button(layout, 'Ai-project에 선택 모듈 추가', self.install_module)
+        layout.addStretch()
 
     def values(self):
         values = {}
@@ -294,7 +302,7 @@ class StudioPanel(QWidget):
         except StopIteration:
             self.sequence = None
             self.finished_steps.clear()
-            self.status.setText('준비했어요. 유아 시험 답변을 보거나 방송 연결을 확인하세요.')
+            self.status.setText('준비했어요. 디스코드 탭에서 로컬 시험을 하거나 봇을 시작해 보세요.')
         except (RuntimeError, OSError, subprocess.SubprocessError) as error:
             self.sequence = None
             raise RuntimeError(str(error) if isinstance(error, RuntimeError) else '설치 도구를 열지 못했어요.') from None
@@ -329,8 +337,18 @@ class StudioPanel(QWidget):
     def launch_discord(self):
         config = self.save()
         self.checked_python()
-        self.start('디스코드 봇 시작 중', [available_node(), str(ROOT / 'index.js')], self.environ(config, 'discord'), live='discord')
+        env = self.environ(config, 'discord')
+        env['NEWAI_STUDIO'] = '1'
+        self.start('디스코드 봇 시작 중…', [available_node(), str(ROOT / 'index.js')], env, live='discord')
         self.stop.setText('디스코드 봇 중지')
+
+    def check_discord(self, kind):
+        config = self.save()
+        self.checked_python()
+        env = self.environ(config)
+        env['NEWAI_STUDIO'] = '1'
+        self.start('디스코드용 로컬 도구 시험 중…', [available_node(), str(ROOT / 'index.js'), f'--check-{kind}'],
+                   env, live='discord-check')
 
     def launch_relay(self, *, automatic=False):
         if self.relay and self.relay.poll() is None:
@@ -378,8 +396,10 @@ class StudioPanel(QWidget):
         process.setProcessEnvironment(qenv)
         process.setWorkingDirectory(str(ROOT))
         self.last_timing.hide()
-        self.motion_status.hide()
+        self.aux_status.hide()
+        self.aux_status.setAccessibleName('디스코드 음성 상태' if live == 'discord' else '방송 움직임 상태')
         self.motion_problem = False
+        self.last_discord_status = None
         if env.get('NEWAI_LOG') == 'debug':
             def timing():
                 for line in bytes(process.readAllStandardError()).splitlines():
@@ -411,8 +431,8 @@ class StudioPanel(QWidget):
             pending = lines.pop()[-2048:]
             for line in lines:
                 text = line.decode('utf-8', 'replace').strip()
-                if live == 'discord' and 'NewAI 봇이 준비됐어요.' in text:
-                    self.status.setText('유아 봇이 준비됐어요. 서버 채널에서 봇을 멘션해 질문하세요.')
+                if live in ('discord', 'discord-check') and text.startswith('NEWAI_STATUS '):
+                    self.discord_update(text[13:], live)
                 if live == 'auto' and not self.stopping_auto:
                     self.auto_update(text)
 
@@ -436,8 +456,21 @@ class StudioPanel(QWidget):
                 return
             self.motion_problem = code not in ('vts_connected', 'vts_motion', 'vts_permission_wait',
                                                'vts_inputs_restored', 'vts_mouth_restored')
-            self.motion_status.setText(VTS_MESSAGES[code])
-            self.motion_status.show()
+            self.aux_status.setText(VTS_MESSAGES[code])
+            self.aux_status.show()
+
+    def discord_update(self, code, live):
+        message = DISCORD_STATUS.get(code)
+        if message is None:
+            return
+        self.last_discord_status = code
+        if live == 'discord' and code.startswith('voice_'):
+            self.aux_status.setText(message)
+            self.aux_status.show()
+        else:
+            self.status.setText(message)
+        if code == 'bot_ready':
+            self.progress.hide()
 
     def finished(self, process, code, live):
         if self.process is not process:
@@ -453,12 +486,17 @@ class StudioPanel(QWidget):
         else:
             self.sequence = None
             if live == 'auto':
-                self.motion_status.hide()
+                self.aux_status.hide()
                 self.status.setText(AUTO_MESSAGES['auto_ended'] if self.stopping_auto or code == 0 else
                                     '자동 출력이 중단됐어요. YouTube 영상 ID, 모델과 출력 연결을 확인해 주세요.')
                 self.stopping_auto = False
             elif live == 'discord':
-                self.status.setText('디스코드 봇이 종료됐어요. 예기치 않게 종료됐다면 토큰과 모델을 확인하세요.')
+                self.aux_status.hide()
+                if self.last_discord_status not in ('bot_token', 'bot_connect', 'model_files', 'model_start_failed', 'model_timeout'):
+                    self.status.setText('디스코드 봇이 종료됐어요.')
+            elif live == 'discord-check':
+                if self.last_discord_status in (None, 'model_loading', 'voice_loading', 'voice_ready'):
+                    self.status.setText('로컬 시험을 끝내지 못했어요. 다시 시험해 주세요.')
             else:
                 self.status.setText(f'‘{self.stage}’ 단계에서 멈췄어요. 연결이나 설치 상태를 확인하고 다시 시도해 주세요.')
 
@@ -500,5 +538,5 @@ if __name__ == '__main__':
         for index in range(window.tabs.count()):
             window.tabs.setCurrentIndex(index)
             app.processEvents()
-        sys.exit(0 if window.tabs.count() == 3 and window.isVisible() else 1)
+        sys.exit(0 if window.tabs.count() == 4 and window.isVisible() else 1)
     sys.exit(app.exec())

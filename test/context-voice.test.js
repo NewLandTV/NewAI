@@ -7,6 +7,146 @@ const { createAudioResource, StreamType } = require('@discordjs/voice');
 const { Conversations } = require('../conversation');
 const { LocalModel, LocalSpeech } = require('../local-model');
 const { VoiceSessions, captureOpus, canRecord, speechText } = require('../discord-voice');
+const { voiceRuntime } = require('../index');
+
+function voiceFixture({ ready = false, available = true } = {}) {
+    const events = [], cleared = [], channel = { id: 'voice', type: 2, viewable: true, joinable: true, speakable: true };
+    const message = { member: { voice: { channel } }, guild: { voiceAdapterCreator() {} }, guildId: 'guild', author: { id: 'owner' } };
+    const network = new EventEmitter(), connection = new EventEmitter(), player = new EventEmitter();
+    Object.assign(connection, {
+        state: { status: ready ? 'ready' : 'connecting', networking: network },
+        destroy() { this.set('destroyed'); },
+        set(status, details) { const prior = this.state; this.state = { status, ...details }; this.emit('stateChange', prior, this.state); },
+        receiver: { speaking: new EventEmitter(), subscribe: () => new PassThrough({ objectMode: true }) },
+        subscribe: () => ({}),
+    });
+    player.stop = () => { player.stopped = true; };
+    const transport = {
+        VoiceConnectionStatus: { Ready: 'ready', Destroyed: 'destroyed', Disconnected: 'disconnected' },
+        EndBehaviorType: { AfterSilence: 'after-silence' },
+        StreamType: { Raw: 'raw' },
+        AudioPlayerStatus: { Playing: 'playing', Idle: 'idle' },
+        createAudioResource: stream => ({ stream }),
+        createAudioPlayer: () => player,
+        joinVoiceChannel: options => {
+            assert.equal(options.daveEncryption, true);
+            assert.equal(options.selfDeaf, false);
+            return connection;
+        },
+        entersState(target, state, signal) {
+            if (target.state.status === state) return Promise.resolve();
+            return new Promise((resolve, reject) => {
+                const abort = () => { target.off('stateChange', change); reject(signal.reason); };
+                const change = (_, next) => {
+                    if (next.status !== state) return;
+                    target.off('stateChange', change);
+                    signal.removeEventListener('abort', abort);
+                    resolve();
+                };
+                signal.addEventListener('abort', abort, { once: true });
+                target.on('stateChange', change);
+            });
+        },
+    };
+    const speech = { synth: async () => Buffer.alloc(0), transcript: async () => '' };
+    const sessions = new VoiceSessions({ speechRuntime: () => available ? { speech } : { status: 'voice_files' },
+        transport, model: { engine: 'ua' }, conversations: { clear: key => cleared.push(key) }, report: code => events.push(code) });
+    return { sessions, message, connection, network, player, events, cleared, speech, channel };
+}
+
+test('voice warming and its failure do not require a logged-in text bot', async () => {
+    const events = [];
+    let closed = false;
+    const runtime = voiceRuntime(code => events.push(code), () => ({
+        async warm() { throw Object.assign(new Error('assets'), { code: 'VOICE_FILES' }); },
+        close() { closed = true; },
+    }));
+    assert.equal(runtime.current().status, 'voice_loading');
+    assert.equal(await runtime.prepare(), null);
+    assert.equal(runtime.current().status, 'voice_files');
+    assert.deepEqual(events, ['voice_loading', 'voice_files']);
+    assert.equal(closed, true);
+});
+
+test('voice prerequisites are distinguished before joining', async () => {
+    const { sessions, message, channel, events } = voiceFixture({ available: false });
+    channel.speakable = false;
+    assert.match(await sessions.join(message), /말하기 권한/);
+    channel.speakable = true;
+    assert.match(await sessions.join(message), /로컬 음성 파일/);
+    assert.deepEqual(events, ['voice_permission', 'voice_files']);
+    assert.equal(sessions.session, null);
+});
+
+test('a DAVE rejection remains distinct when voice retries then loses its adapter', async () => {
+    const { sessions, message, connection, network, player, events, cleared } = voiceFixture();
+    const pending = sessions.join(message);
+    network.emit('close', 4017);
+    connection.set('signalling');
+    connection.set('disconnected');
+    assert.match(await pending, /암호화/);
+    assert.deepEqual(events, ['voice_joining', 'voice_dave_failed']);
+    assert.equal(network.listenerCount('close'), 0);
+    assert.equal(player.stopped, true);
+    assert.equal(connection.state.status, 'destroyed');
+    assert.equal(cleared.length, 1);
+});
+
+test('the owner can cancel a pending join, and failed transport can be retried', async () => {
+    const { sessions, message, connection, events, cleared } = voiceFixture();
+    let pending = sessions.join(message);
+    connection.set('disconnected');
+    assert.match(await pending, /채널 연결에 실패/);
+    connection.set('connecting');
+    pending = sessions.join(message);
+    assert.match(sessions.leave(message), /종료했어요/);
+    assert.match(await pending, /종료됐어요/);
+    assert.deepEqual(events, ['voice_joining', 'voice_connect_failed', 'voice_joining']);
+    assert.equal(cleared.length, 2);
+    assert.equal(sessions.session, null);
+});
+
+test('a connected session takes the owner only and stops a late recognition result', async () => {
+    const { sessions, message, connection, events, speech } = voiceFixture({ ready: true });
+    let heard;
+    speech.transcript = () => new Promise(resolve => { heard = resolve; });
+    assert.match(await sessions.join(message), /AI 음성/);
+    assert.equal(connection.receiver.speaking.listenerCount('start'), 1);
+    connection.receiver.speaking.emit('start', 'other');
+    assert.equal(sessions.session.capture, null);
+    const pending = sessions.reply(sessions.session, Buffer.alloc(4));
+    sessions.leave(message);
+    heard('정리 이후 도착한 말');
+    await pending;
+    assert.equal(connection.receiver.speaking.listenerCount('start'), 0);
+    assert.deepEqual(events, ['voice_joining', 'voice_connected', 'voice_disconnected']);
+});
+
+test('recognition, synthesis, and player failures are not reported as a ready voice turn', async () => {
+    const { sessions, message, player, events, speech } = voiceFixture({ ready: true });
+    try {
+        await sessions.join(message);
+        speech.transcript = async () => { throw new Error('test recognizer error'); };
+        await sessions.reply(sessions.session, Buffer.alloc(8));
+        speech.synth = async () => { throw new Error('test synthesizer error'); };
+        await sessions.speak(sessions.session, '안녕하세요.');
+        speech.synth = async () => Buffer.alloc(8);
+        player.play = () => {
+            player.state = { status: 'playing' };
+            queueMicrotask(() => {
+                const previous = player.state;
+                player.state = { status: 'idle' };
+                player.emit('error', new Error('test player error'));
+                player.emit('stateChange', previous, player.state);
+            });
+        };
+        await sessions.speak(sessions.session, '안녕하세요.');
+        assert.ok(events.includes('voice_stt_failed'));
+        assert.ok(events.includes('voice_tts_failed'));
+        assert.ok(events.includes('voice_play_failed'));
+        assert.ok(!events.includes('voice_listening'));
+    } finally { sessions.close(); }
+});
 
 test('context is bounded, private to the key, and forgotten on clear or timeout', async () => {
     let clock = 0;

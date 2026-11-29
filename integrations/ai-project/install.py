@@ -13,7 +13,7 @@ def install(target, *, versioned=False):
     names = ('newai_ua_bridge.py', 'ua_broadcast.py', 'ua_diagnostics.py', 'ua_speech.py', 'ua_obs.py', 'ua_vts.py',
              'ua_moderation.py')
     if versioned:
-        module = src / 'commands/newai_ua_dev_v12'
+        module = src / 'commands/newai_ua_dev_v13'
         copies = [(name, module / name) for name in names] + [('command.py', module / '__init__.py')]
     else:
         copies = [(name, src / name) for name in names] + [('command.py', src / 'commands/newai_ua/__init__.py')]

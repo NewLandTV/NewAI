@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ua_broadcast import AUTO_MESSAGES
 from ua_setup import DEFAULTS
-from ua_studio import create_panel
+from ua_studio import DISCORD_STATUS, create_panel
 
 
 def wait_for(app, check, timeout=8):
@@ -32,7 +32,8 @@ def main():
         window = create_panel()
         window.resize(660, 760)
         window.show()
-        window.tabs.setCurrentIndex(1)
+        assert window.tabs.tabText(0) == '1. 디스코드'
+        assert window.tabs.count() == 4
         app.processEvents()
         if path := os.environ.get('NEWAI_SMOKE_SCREEN'):
             assert window.grab().save(path + '.png')
@@ -40,6 +41,21 @@ def main():
             app.processEvents()
             assert window.grab().save(path + '-compact.png')
         try:
+            with patch.object(window, 'checked_python', return_value=sys.executable), \
+                    patch('ua_studio.available_node', return_value='node'), patch.object(window, 'start') as start:
+                window.check_discord('voice')
+                _, command, env = start.call_args.args
+                assert command[-1] == '--check-voice'
+                assert env['NEWAI_STUDIO'] == '1' and 'DISCORD_BOT_TOKEN' not in env
+
+            status_lines = [f'NEWAI_STATUS {code}' for code in ('bot_ready', 'voice_loading', 'voice_files')]
+            child = '\n'.join([*(f'print({line!r}, flush=True)' for line in status_lines), 'import time; time.sleep(10)'])
+            window.start('시작', [sys.executable, '-c', child], os.environ, live='discord')
+            assert wait_for(app, lambda: window.aux_status.text() == DISCORD_STATUS['voice_files'])
+            assert window.status.text() == DISCORD_STATUS['bot_ready']
+            window.stop.click()
+            assert wait_for(app, lambda: window.process is None)
+
             with patch.object(window, 'checked_python', return_value=sys.executable):
                 try:
                     window.launch_relay(automatic=True)

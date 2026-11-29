@@ -53,6 +53,8 @@ def permits(answer, *, voice=False):
     if voice:
         # Also examine what the TTS actually receives after stripping URLs, markup and splitting.
         chunks = speech_chunks(answer)
+        if not chunks:
+            return False
         variants.extend(chunks)
         variants.append(' '.join(chunks))
     return all(not _contains_blocked(text) for text in variants)

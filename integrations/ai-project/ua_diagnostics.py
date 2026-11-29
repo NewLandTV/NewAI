@@ -4,7 +4,8 @@ import os
 import sys
 
 
-EVENTS = {'tts_warm', 'answer', 'voice_ready', 'voice_done', 'voice_cancel',
+EVENTS = {'tts_warm', 'tts_sequential', 'answer', 'voice_ready', 'voice_done', 'voice_cancel',
+          'caption_failed', 'playback_clock_missing',
           'vts_permission_wait', 'vts_connected', 'vts_motion', 'vts_inputs_restored', 'vts_mouth_restored',
           'vts_no_dependency', 'vts_port',
           'vts_offline', 'vts_api_off', 'vts_auth', 'vts_auth_pending', 'vts_auth_timeout',

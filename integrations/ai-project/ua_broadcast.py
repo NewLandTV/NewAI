@@ -47,10 +47,11 @@ def clean_reply(raw):
 
 def emit(bridge, obs, answer, voice, motion):
     approved_at = monotonic()
-    if obs is not None:
-        obs.update_obs_text('Answer Text', answer)
     if voice:
-        bridge.read_aloud(answer, motion=motion() if motion else None, approved_at=approved_at)
+        caption = obs.update_caption if obs is not None else None
+        bridge.read_aloud(answer, motion=motion() if motion else None, caption=caption, approved_at=approved_at)
+    elif obs is not None:
+        obs.update_obs_text('Answer Text', answer)
 
 
 def present(bridge, obs, question, approve, *, voice=False, motion=None):

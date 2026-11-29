@@ -40,12 +40,14 @@ class BroadcastTests(unittest.TestCase):
         self.bridge.read_aloud.assert_not_called()
 
         outputs = Mock()
-        outputs.attach_mock(self.obs.update_obs_text, 'subtitle')
+        outputs.attach_mock(self.obs.update_caption, 'subtitle')
         outputs.attach_mock(self.bridge.read_aloud, 'speak')
+        outputs.speak.side_effect = lambda _, *, caption, **kwargs: caption('유아의 답변')
         outputs.approve.return_value = True
         self.assertTrue(present(self.bridge, self.obs, '인사', outputs.approve, voice=True))
-        self.assertEqual(outputs.mock_calls, [call.approve('유아의 답변'), call.subtitle('Answer Text', '유아의 답변'),
-                                               call.speak('유아의 답변', motion=None, approved_at=ANY)])
+        self.assertEqual(outputs.mock_calls, [call.approve('유아의 답변'),
+                                             call.speak('유아의 답변', motion=None, caption=self.obs.update_caption, approved_at=ANY),
+                                             call.subtitle('유아의 답변')])
 
     def test_empty_reply_does_not_request_approval(self):
         self.bridge.get_response.return_value = ['\n\u202e']
@@ -72,7 +74,7 @@ class BroadcastTests(unittest.TestCase):
         chat.get.return_value.sync_items.return_value = [Mock(message='!ua 이전 질문'),
                                                          Mock(message='!ua 새 질문'), Mock(message='/run math.add')]
         with patch('ua_broadcast.sleep'), patch('builtins.input', return_value='공개'), patch('builtins.print'):
-            follow(chat, self.bridge, self.obs, voice=True)
+            follow(chat, self.bridge, self.obs, voice=False)
         self.bridge.get_response.assert_called_once_with('새 질문')
         self.obs.update_obs_text.assert_called_once_with('Answer Text', '유아의 답변')
 
@@ -120,20 +122,24 @@ class InstallationTests(unittest.TestCase):
             old_dev = root / 'src/commands/newai_ua_dev/__init__.py'
             old_dev.parent.mkdir()
             old_dev.write_text('# keep v1.1 module\n')
+            old_v12 = root / 'src/commands/newai_ua_dev_v12/__init__.py'
+            old_v12.parent.mkdir()
+            old_v12.write_text('# keep v1.2 module\n')
             install(root, versioned=True)
             install(root, versioned=True)
             self.assertEqual(old.read_text(), '# keep legacy module\n')
             self.assertEqual(old_dev.read_text(), '# keep v1.1 module\n')
+            self.assertEqual(old_v12.read_text(), '# keep v1.2 module\n')
             sys.path.insert(0, str(root / 'src'))
             try:
-                command = importlib.import_module('commands.newai_ua_dev_v12')
+                command = importlib.import_module('commands.newai_ua_dev_v13')
                 with command.create_provider() as bridge:
                     self.assertEqual(bridge.root, ROOT)
                     self.assertEqual(bridge.worker, None)
             finally:
                 sys.path.pop(0)
                 for name in list(sys.modules):
-                    if name == 'commands' or name.startswith('commands.newai_ua_dev_v12'):
+                    if name == 'commands' or name.startswith('commands.newai_ua_dev_v13'):
                         sys.modules.pop(name)
 
 
@@ -198,11 +204,11 @@ class DevChecks(unittest.TestCase):
         phrase = '안녕하세요, 유아예요. 랜턴 하나만 달아 볼게요.'
         first, second = speech_chunks(phrase)
         output = Mock()
-        output.synth.return_value = b'pcm'
+        output.synth.return_value = b'pcm0'
         stats = play_approved(phrase, output.synth, output.player)
         self.assertIsNotNone(stats['first_ms'])
-        self.assertEqual(output.mock_calls, [call.synth(first), call.player.start(), call.player.write(b'pcm'),
-                                            call.synth(second), call.player.write(b'pcm'), call.player.finish(),
+        self.assertEqual(output.mock_calls, [call.synth(first), call.player.start(), call.player.write(b'pcm0'),
+                                            call.synth(second), call.player.write(b'pcm0'), call.player.finish(),
                                             call.player.stop()])
         output.reset_mock()
         output.player.write.side_effect = KeyboardInterrupt

@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+from time import monotonic
 from uuid import uuid4
 
 
@@ -38,15 +39,22 @@ class LocalOBS:
             raise RuntimeError('OBS에 연결하지 못했어요. WebSocket 포트와 비밀번호를 확인하세요.') from None
         return self
 
-    def request(self, kind, payload):
+    def request(self, kind, payload, *, timeout=4):
         id_ = uuid4().hex
         try:
+            deadline = monotonic() + timeout
+            self.ws.settimeout(timeout)
             self._send(6, {'requestType': kind, 'requestId': id_, 'requestData': payload})
-            result = self._recv()
-            data = result['d']
-            if result['op'] != 7 or data['requestId'] != id_ or not data['requestStatus']['result']:
-                raise RuntimeError('request rejected')
-            return data.get('responseData', {})
+            while (remaining := deadline - monotonic()) > 0:
+                self.ws.settimeout(remaining)
+                result = self._recv()
+                if result.get('op') != 7 or result['d'].get('requestId') != id_:
+                    continue  # A response to a timed-out caption may still arrive.
+                data = result['d']
+                if not data['requestStatus']['result']:
+                    break
+                return data.get('responseData', {})
+            raise RuntimeError('request rejected or expired')
         except Exception:
             raise RuntimeError('OBS 자막 소스에 접근하지 못했어요. 소스 이름과 연결을 확인하세요.') from None
 
@@ -57,6 +65,9 @@ class LocalOBS:
 
     def update_obs_text(self, _default_name, answer):
         self.request('SetInputSettings', {'inputName': self.source, 'inputSettings': {'text': answer}, 'overlay': True})
+
+    def update_caption(self, text):
+        self.request('SetInputSettings', {'inputName': self.source, 'inputSettings': {'text': text}, 'overlay': True}, timeout=.4)
 
     def __exit__(self, *_):
         if self.ws is not None:

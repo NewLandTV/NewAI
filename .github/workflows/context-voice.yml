@@ -50,9 +50,17 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python scripts/package-dev.py "$env:RUNNER_TEMP\newai-package"
-          Expand-Archive "$env:RUNNER_TEMP\newai-package\NewAI-v1.2.0-dev-windows.zip" "$env:RUNNER_TEMP\newai-extracted"
-          $extracted = "$env:RUNNER_TEMP\newai-extracted\NewAI-v1.2.0-dev"
-          & "$extracted\Install-NewAI.cmd" --smoke
+          $zip = "$env:RUNNER_TEMP\newai-package\NewAI-v1.3.0-dev-windows.zip"
+          $checksum = ((Get-Content "$env:RUNNER_TEMP\newai-package\SHA256SUMS.txt") -split ' ')[0]
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $checksum) { throw 'Installer checksum mismatch' }
+          Expand-Archive $zip "$env:RUNNER_TEMP\newai-extracted"
+          $extracted = "$env:RUNNER_TEMP\newai-extracted\NewAI-v1.3.0-dev"
+          & "$extracted\NewAI.cmd" --smoke
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$extracted\.venv\Scripts\python.exe" "$extracted\test\ua_studio_smoke.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: newai-v1.3.0-dev-windows
+          path: ${{ runner.temp }}/newai-package/
+          if-no-files-found: error
