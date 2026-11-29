@@ -1,0 +1,313 @@
+{
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.60GHz",
+  "cpus": 2,
+  "system": "Linux",
+  "python": "3.11.2",
+  "ffplay": "ffplay version 5.1.9-0+deb12u1 Copyright (c) 2003-2026 the FFmpeg developers",
+  "libraries": {
+    "onnxruntime": "1.23.2",
+    "faster-whisper": "1.2.1",
+    "ctranslate2": "4.9.1",
+    "numpy": "2.2.6"
+  },
+  "repeats": 2,
+  "virtual_output": "ffplay SDL dummy, not an audio device or OBS output",
+  "playback": {
+    "startup_ms": {
+      "sequential": 3527,
+      "parallel": 7022
+    },
+    "samples": [
+      {
+        "id": 1,
+        "text": "안녕하세요, 유아예요. 오늘은 돌집 입구에 랜턴을 달아 볼게요.",
+        "parts": [
+          "안녕하세요, 유아예요.",
+          "오늘은 돌집 입구에 랜턴을 달아 볼게요."
+        ]
+      },
+      {
+        "id": 2,
+        "text": "방송이 많이 떨렸겠어요. 처음부터 완벽하지 않아도 괜찮아요. 오늘 여기까지 온 것만으로도 충분해요.",
+        "parts": [
+          "방송이 많이 떨렸겠어요.",
+          "처음부터 완벽하지 않아도 괜찮아요. 오늘 여기까지 온 것만으로도 충분해요."
+        ]
+      },
+      {
+        "id": 4,
+        "text": "네, 같이 해봐요. 넓은 광장 끝으로 가서 돌계단이나 나무 표지판부터 찾으면 길을 잃어도 다시 돌아오기 쉬워요.",
+        "parts": [
+          "네, 같이 해봐요.",
+          "넓은 광장 끝으로 가서 돌계단이나 나무 표지판부터 찾으면 길을 잃어도 다시 돌아오기 쉬워요."
+        ]
+      }
+    ],
+    "runs": [
+      {
+        "mode": "parallel",
+        "sample": 1,
+        "repeat": 1,
+        "first_ms": 4892,
+        "total_ms": 11169,
+        "handoffs": [
+          {
+            "ms": 4900,
+            "samples": 112800
+          },
+          {
+            "ms": 6206,
+            "samples": 177600
+          }
+        ],
+        "first_voice_ms": 5403,
+        "gap_ms": 575,
+        "clock_gap_ms": 0,
+        "intrinsic_gap_ms": 575,
+        "pcm_ms": 6050
+      },
+      {
+        "mode": "sequential",
+        "sample": 1,
+        "repeat": 1,
+        "first_ms": 3593,
+        "total_ms": 13503,
+        "handoffs": [
+          {
+            "ms": 3607,
+            "samples": 112800
+          },
+          {
+            "ms": 9734,
+            "samples": 177600
+          }
+        ],
+        "first_voice_ms": 4030,
+        "gap_ms": 4291,
+        "clock_gap_ms": 3716,
+        "intrinsic_gap_ms": 575,
+        "pcm_ms": 6050
+      },
+      {
+        "mode": "sequential",
+        "sample": 2,
+        "repeat": 1,
+        "first_ms": 3678,
+        "total_ms": 19395,
+        "handoffs": [
+          {
+            "ms": 3709,
+            "samples": 121200
+          },
+          {
+            "ms": 13333,
+            "samples": 286800
+          }
+        ],
+        "first_voice_ms": 4102,
+        "gap_ms": 7657,
+        "clock_gap_ms": 7057,
+        "intrinsic_gap_ms": 600,
+        "pcm_ms": 8500
+      },
+      {
+        "mode": "parallel",
+        "sample": 2,
+        "repeat": 1,
+        "first_ms": 5344,
+        "total_ms": 16077,
+        "handoffs": [
+          {
+            "ms": 5353,
+            "samples": 121200
+          },
+          {
+            "ms": 10013,
+            "samples": 286800
+          }
+        ],
+        "first_voice_ms": 5769,
+        "gap_ms": 2673,
+        "clock_gap_ms": 2073,
+        "intrinsic_gap_ms": 600,
+        "pcm_ms": 8500
+      },
+      {
+        "mode": "sequential",
+        "sample": 4,
+        "repeat": 1,
+        "first_ms": 3045,
+        "total_ms": 21960,
+        "handoffs": [
+          {
+            "ms": 3052,
+            "samples": 94800
+          },
+          {
+            "ms": 14676,
+            "samples": 346800
+          }
+        ],
+        "first_voice_ms": 3474,
+        "gap_ms": 10125,
+        "clock_gap_ms": 9575,
+        "intrinsic_gap_ms": 550,
+        "pcm_ms": 9200
+      },
+      {
+        "mode": "parallel",
+        "sample": 4,
+        "repeat": 1,
+        "first_ms": 4535,
+        "total_ms": 20130,
+        "handoffs": [
+          {
+            "ms": 4542,
+            "samples": 94800
+          },
+          {
+            "ms": 12848,
+            "samples": 346800
+          }
+        ],
+        "first_voice_ms": 4972,
+        "gap_ms": 6803,
+        "clock_gap_ms": 6253,
+        "intrinsic_gap_ms": 550,
+        "pcm_ms": 9200
+      },
+      {
+        "mode": "sequential",
+        "sample": 1,
+        "repeat": 2,
+        "first_ms": 3462,
+        "total_ms": 13412,
+        "handoffs": [
+          {
+            "ms": 3470,
+            "samples": 112800
+          },
+          {
+            "ms": 9596,
+            "samples": 177600
+          }
+        ],
+        "first_voice_ms": 3889,
+        "gap_ms": 4292,
+        "clock_gap_ms": 3717,
+        "intrinsic_gap_ms": 575,
+        "pcm_ms": 6050
+      },
+      {
+        "mode": "parallel",
+        "sample": 1,
+        "repeat": 2,
+        "first_ms": 5139,
+        "total_ms": 11335,
+        "handoffs": [
+          {
+            "ms": 5148,
+            "samples": 112800
+          },
+          {
+            "ms": 6238,
+            "samples": 177600
+          }
+        ],
+        "first_voice_ms": 5571,
+        "gap_ms": 575,
+        "clock_gap_ms": 0,
+        "intrinsic_gap_ms": 575,
+        "pcm_ms": 6050
+      },
+      {
+        "mode": "parallel",
+        "sample": 2,
+        "repeat": 2,
+        "first_ms": 5356,
+        "total_ms": 15756,
+        "handoffs": [
+          {
+            "ms": 5367,
+            "samples": 121200
+          },
+          {
+            "ms": 9702,
+            "samples": 286800
+          }
+        ],
+        "first_voice_ms": 5794,
+        "gap_ms": 2335,
+        "clock_gap_ms": 1735,
+        "intrinsic_gap_ms": 600,
+        "pcm_ms": 8500
+      },
+      {
+        "mode": "sequential",
+        "sample": 2,
+        "repeat": 2,
+        "first_ms": 3612,
+        "total_ms": 19518,
+        "handoffs": [
+          {
+            "ms": 3621,
+            "samples": 121200
+          },
+          {
+            "ms": 13448,
+            "samples": 286800
+          }
+        ],
+        "first_voice_ms": 4030,
+        "gap_ms": 7846,
+        "clock_gap_ms": 7246,
+        "intrinsic_gap_ms": 600,
+        "pcm_ms": 8500
+      },
+      {
+        "mode": "parallel",
+        "sample": 4,
+        "repeat": 2,
+        "first_ms": 4464,
+        "total_ms": 19654,
+        "handoffs": [
+          {
+            "ms": 4486,
+            "samples": 94800
+          },
+          {
+            "ms": 12313,
+            "samples": 346800
+          }
+        ],
+        "first_voice_ms": 4934,
+        "gap_ms": 6305,
+        "clock_gap_ms": 5755,
+        "intrinsic_gap_ms": 550,
+        "pcm_ms": 9200
+      },
+      {
+        "mode": "sequential",
+        "sample": 4,
+        "repeat": 2,
+        "first_ms": 3047,
+        "total_ms": 21572,
+        "handoffs": [
+          {
+            "ms": 3054,
+            "samples": 94800
+          },
+          {
+            "ms": 14296,
+            "samples": 346800
+          }
+        ],
+        "first_voice_ms": 3470,
+        "gap_ms": 9750,
+        "clock_gap_ms": 9200,
+        "intrinsic_gap_ms": 550,
+        "pcm_ms": 9200
+      }
+    ]
+  }
+}

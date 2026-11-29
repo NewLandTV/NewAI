@@ -83,7 +83,7 @@ def playback_timing(pcm, samples, handoffs):
             'pcm_ms': round(sum(chunks) * 1000)}
 
 
-def playback_runs(ffplay, repeats):
+def playback_runs(ffplay, repeats, selected):
     startup, rows = {}, []
     with ExitStack() as stack:
         def start_worker(threads):
@@ -101,7 +101,8 @@ def playback_runs(ffplay, repeats):
         startup['parallel'] = round((monotonic() - started) * 1000)
 
         for repeat in range(repeats):
-            for index, text in enumerate(SAMPLES):
+            for index in selected:
+                text = SAMPLES[index - 1]
                 parts = speech_chunks(text)
                 assert len(parts) == 2
                 modes = ('sequential', 'parallel') if (repeat + index) % 2 == 0 else ('parallel', 'sequential')
@@ -120,9 +121,10 @@ def playback_runs(ffplay, repeats):
                     stats = play_approved(text, using(legacy if mode == 'sequential' else first), player,
                                           parallel=using(second) if mode == 'parallel' else None,
                                           caption=lambda _: None, approved_at=started)
-                    rows.append({'mode': mode, 'sample': index + 1, 'repeat': repeat + 1, **stats,
+                    rows.append({'mode': mode, 'sample': index, 'repeat': repeat + 1, **stats,
                                  **playback_timing([captured[part] for part in parts], player.samples, stats['handoffs'])})
-    return {'startup_ms': startup, 'samples': [{'text': t, 'parts': speech_chunks(t)} for t in SAMPLES], 'runs': rows}
+    return {'startup_ms': startup, 'samples': [{'id': index, 'text': SAMPLES[index - 1],
+                                                'parts': speech_chunks(SAMPLES[index - 1])} for index in selected], 'runs': rows}
 
 
 def edit_distance(a, b):
@@ -170,9 +172,9 @@ def recognize(tiny, repeats):
                 start = monotonic()
                 transcripts.append(speech.transcript(pcm))
                 timings.append(round((monotonic() - start) * 1000))
-            assert len(set(transcripts)) == 1
-            samples.append({'condition': condition, 'reference': reference, 'transcript': transcripts[0],
-                            'reference_chars': len(letters(reference)), 'edits': edit_distance(letters(reference), letters(transcripts[0])),
+            ref = letters(reference)
+            samples.append({'condition': condition, 'reference': reference, 'transcripts': transcripts,
+                            'reference_chars': len(ref), 'edits': [edit_distance(ref, letters(t)) for t in transcripts],
                             'pcm_ms': round(seconds * 1000), 'ms': timings})
         results[label] = samples
         del speech
@@ -181,10 +183,13 @@ def recognize(tiny, repeats):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--asr-tiny', type=Path, required=True)
+    parser.add_argument('--asr-tiny', type=Path)
     parser.add_argument('--repeats', type=int, default=3, choices=range(1, 6))
     parser.add_argument('--section', choices=('all', 'asr', 'playback'), default='all')
+    parser.add_argument('--samples', nargs='+', type=int, choices=range(1, len(SAMPLES) + 1), default=list(range(1, len(SAMPLES) + 1)))
     args = parser.parse_args()
+    if args.section != 'playback' and args.asr_tiny is None:
+        parser.error('--asr-tiny requires the pinned Systran faster-whisper-tiny model directory')
     ffplay = shutil.which('ffplay')
     if not ffplay:
         parser.error('ffplay is required')
@@ -198,7 +203,7 @@ def main():
               'libraries': {name: importlib.metadata.version(name) for name in ('onnxruntime', 'faster-whisper', 'ctranslate2', 'numpy')},
               'repeats': args.repeats, 'virtual_output': 'ffplay SDL dummy, not an audio device or OBS output'}
     if args.section in ('all', 'playback'):
-        result['playback'] = playback_runs(ffplay, args.repeats)
+        result['playback'] = playback_runs(ffplay, args.repeats, list(dict.fromkeys(args.samples)))
     if args.section in ('all', 'asr'):
         result['asr'] = recognize(args.asr_tiny, args.repeats)
     print(json.dumps(result, indent=2, ensure_ascii=False))
