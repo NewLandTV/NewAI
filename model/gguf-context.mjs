@@ -43,12 +43,15 @@ export function policy(prompt, history) {
     return '';
 }
 
-export function formatPrompt(prompt, history, voice, persona = false) {
+export function formatPrompt(prompt, history, voice, persona = false, broadcast) {
     const role = (name, text) => `<|im_start|>${name}\n${text}<|im_end|>\n`;
     const dev = persona === 'dev';
     const system = (dev ? UA_SYSTEM : persona ? UA_PREAMBLE : PREAMBLE) + (voice ?
         (dev ? '\n말로 듣기 좋은 짧은 두 문장 이내로 답하세요.' : '\n음성 답변이므로 한두 문장으로 말하고 마크다운은 쓰지 마세요.') : '');
-    return role('system', system) + history.map(pair => role('user', clean(pair.user)) +
+    const publicStyle = broadcast === 'first' || broadcast === 'retry' ?
+        '\n이 답변은 공개 방송에 사용해요. 욕설·비하·변형 표현을 인용하거나 따라 쓰지 말고, 누구에게나 들려줄 수 있는 해요체 한두 문장으로 답하세요.' +
+        (broadcast === 'retry' ? '\n질문의 문제 표현을 반복하지 말고 뜻만 중립적인 새 문장으로 답하세요. 안전하게 답할 수 없다면 짧게 다른 질문을 부탁하세요.' : '') : '';
+    return role('system', system + publicStyle) + history.map(pair => role('user', clean(pair.user)) +
         role('assistant', clean(pair.assistant))).join('') + role('user', clean(prompt)) +
         `<|im_start|>assistant\n${THINK_END}`;
 }
@@ -87,7 +90,7 @@ export async function openModel(filename, { persona = false, guardedUA = true } 
             if (guarded) return { text: guarded, guarded: true };
             let tokens;
             do {
-                tokens = model.tokenize(formatPrompt(prompt, history, request.voice === true, persona), true);
+                tokens = model.tokenize(formatPrompt(prompt, history, request.voice === true, persona, request.broadcast), true);
             } while (tokens.length > 1650 && history.shift());
             if (tokens.length > 1650) return { text: '질문에서 가장 궁금한 부분을 한두 문장으로 좁혀 줄래요?', guarded: true };
             const signal = AbortSignal.timeout(request.voice ? DEADLINE.voice : DEADLINE.text);

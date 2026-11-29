@@ -29,4 +29,4 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     parser.add_argument('--commit', default='HEAD')
     args = parser.parse_args()
-    build('v1.1.0-dev', args.commit, args.output)
+    build('v1.2.0-dev', args.commit, args.output)

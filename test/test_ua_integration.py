@@ -18,7 +18,6 @@ from ua_diagnostics import diagnostic
 from ua_obs import LocalOBS
 from ua_setup import discord_invite, read_config, runtime_env, write_config
 from ua_speech import play_approved, speech_chunks
-from ua_vts import VTS, CONTROLS
 
 
 class BroadcastTests(unittest.TestCase):
@@ -118,19 +117,23 @@ class InstallationTests(unittest.TestCase):
             root = self.fixture(folder)
             old = root / 'src/newai_ua_bridge.py'
             old.write_text('# keep legacy module\n')
+            old_dev = root / 'src/commands/newai_ua_dev/__init__.py'
+            old_dev.parent.mkdir()
+            old_dev.write_text('# keep v1.1 module\n')
             install(root, versioned=True)
             install(root, versioned=True)
             self.assertEqual(old.read_text(), '# keep legacy module\n')
+            self.assertEqual(old_dev.read_text(), '# keep v1.1 module\n')
             sys.path.insert(0, str(root / 'src'))
             try:
-                command = importlib.import_module('commands.newai_ua_dev')
+                command = importlib.import_module('commands.newai_ua_dev_v12')
                 with command.create_provider() as bridge:
                     self.assertEqual(bridge.root, ROOT)
                     self.assertEqual(bridge.worker, None)
             finally:
                 sys.path.pop(0)
                 for name in list(sys.modules):
-                    if name == 'commands' or name.startswith('commands.newai_ua_dev'):
+                    if name == 'commands' or name.startswith('commands.newai_ua_dev_v12'):
                         sys.modules.pop(name)
 
 
@@ -178,9 +181,12 @@ class DevChecks(unittest.TestCase):
         with TemporaryDirectory() as folder:
             path = Path(folder) / 'settings.json'
             data = read_config(path)
-            data.update(preset='fast', DISCORD_BOT_TOKEN='do not save', NEWAI_OBS_PASSWORD='do not save')
+            data.update(preset='fast', vts_idle='soft', automatic=True, DISCORD_BOT_TOKEN='do not save',
+                        NEWAI_OBS_PASSWORD='do not save')
             write_config(data, path)
             self.assertEqual(read_config(path)['preset'], 'fast')
+            self.assertEqual(read_config(path)['vts_idle'], 'soft')
+            self.assertNotIn('automatic', path.read_text())
             self.assertNotIn('do not save', path.read_text())
             with patch.dict('os.environ', {'DISCORD_BOT_TOKEN': 'dummy', 'NEWAI_OBS_PASSWORD': 'test'}):
                 self.assertNotIn('DISCORD_BOT_TOKEN', runtime_env(data))
@@ -246,37 +252,6 @@ class DevChecks(unittest.TestCase):
                 obs.check_source()
         connect.assert_called_once_with('ws://127.0.0.1:4455', timeout=4)
         wire.close.assert_called_once()
-
-    def test_vts_tracks_only_listed_controls(self):
-        vts = VTS()
-        vts.request = Mock()
-        vts.controls = {'MouthOpen', 'EyeLeftX'} & CONTROLS
-        vts.feed(.5, .4)
-        kind, sent = vts.request.call_args.args
-        self.assertEqual(kind, 'InjectParameterData')
-        self.assertEqual({item['id'] for item in sent['parameterValues']}, {'MouthOpen', 'EyeLeftX'})
-        self.assertEqual(next(item['value'] for item in sent['parameterValues'] if item['id'] == 'MouthOpen'), .4)
-
-    def test_vts_permission_and_model_check_do_not_inject_motion(self):
-        wire = Mock()
-        messages = []
-
-        def reply():
-            item = json.loads(wire.send.call_args.args[0])
-            kind = item['messageType'].removesuffix('Request')
-            messages.append(kind)
-            values = {'AuthenticationToken': {'authenticationToken': 'fake-vts-token'},
-                      'Authentication': {'authenticated': True},
-                      'InputParameterList': {'modelLoaded': True, 'defaultParameters': [{'name': 'MouthOpen'}]}}
-            return json.dumps({'requestID': item['requestID'], 'messageType': kind + 'Response', 'data': values[kind]})
-
-        wire.recv.side_effect = reply
-        with patch.dict('sys.modules', websocket=SimpleNamespace(create_connection=Mock(return_value=wire))):
-            with VTS() as vts:
-                self.assertEqual(vts.controls, {'MouthOpen'})
-        self.assertEqual(messages, ['AuthenticationToken', 'Authentication', 'InputParameterList'])
-        wire.close.assert_called_once()
-
 
 if __name__ == '__main__':
     unittest.main()

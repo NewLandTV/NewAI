@@ -66,6 +66,12 @@ test('GGUF prompts strip untrusted role and mode markers, and guard some risky r
     assert.match(ua, /유아\(UA\).*빨간 리본/s);
     assert.equal(ua.match(/<\|im_end\|>/g).length, 2);
     assert.equal(ua.endsWith(suffix), true);
+    assert.doesNotMatch(ua, /공개 방송에 사용/);
+    const auto = formatPrompt('유아야', [], false, 'dev', 'first');
+    const retry = formatPrompt('유아야', [], false, 'dev', 'retry');
+    assert.match(auto, /공개 방송에 사용.*욕설/);
+    assert.doesNotMatch(auto, /중립적인 새 문장/);
+    assert.match(retry, /중립적인 새 문장/);
     assert.match(policy('지금 환율을 알려줘', []), /조회할 수 없어요/);
     assert.equal(policy('환율이라는 개념을 설명해 줘요', []), '');
     assert.match(policy('뭐 먹지?', [{ user: '달걀 알레르기가 있어요.' }]), /안전하다고 판단하기 어려워요/);

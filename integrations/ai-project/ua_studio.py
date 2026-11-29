@@ -10,12 +10,15 @@ import sys
 
 from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QLabel, QLineEdit,
-                               QMessageBox, QProgressBar, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
+                               QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QScrollArea,
+                               QTabWidget, QVBoxLayout, QWidget)
 
 from install import install
+from ua_broadcast import AUTO_MESSAGES
 from ua_setup import (HERE, ROOT, PRESETS, SECRETS, available_node, credential, discord_invite, prepare_steps,
                       read_config, runtime_env, runtime_python, write_config)
+from ua_vts import MESSAGES as VTS_MESSAGES
 
 
 STYLE = '''
@@ -34,12 +37,15 @@ QPushButton#primary { color: white; background: #324d5b; font-weight: bold; }
 QPushButton#primary:focus { border: 2px solid #99322d; }
 QPushButton#primary:disabled { background: #52636b; }
 '''
+IDLE_CHOICES = {'normal': {'label': '보통'}, 'soft': {'label': '잔잔하게'}, 'off': {'label': '끔 · 립싱크만'}}
+AUTO_LINES = {f'[자동 출력] {text}': code for code, text in AUTO_MESSAGES.items()}
+MOTION_LINES = {f'[움직임] {text}': code for code, text in VTS_MESSAGES.items()}
 
 
 class StudioPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('유아 방송 작업대 · NewAI v1.1.0-dev')
+        self.setWindowTitle('유아 방송 작업대 · NewAI v1.2.0-dev')
         self.setStyleSheet(STYLE)
         self.config = read_config()
         self.entries = {}
@@ -52,18 +58,23 @@ class StudioPanel(QWidget):
         self.relay = None
         self.stage = ''
         self.output = ''
+        self.stopping_auto = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 18, 24, 18)
         layout.setSpacing(9)
-        layout.addWidget(self.label('NewAI v1.1.0-dev  /  리허설 전용', 'ribbon'))
+        layout.addWidget(self.label('NewAI v1.2.0-dev  /  사전 테스트판', 'ribbon'))
         layout.addWidget(self.label('유아 방송 작업대', 'title'))
-        layout.addWidget(self.label('모델을 준비한 뒤 연결을 시험하세요. 방송 답변은 한 건씩 승인한 뒤에만 내보내요.'))
+        layout.addWidget(self.label('모델을 준비한 뒤 연결을 시험하세요. 방송은 수동 승인으로 시작하는 것이 기본이에요.'))
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs, 1)
         self.status = self.label('먼저 1. 모델에서 사용할 언어 모델을 준비해 주세요.', 'status')
         self.status.setAccessibleName('설치 및 연결 상태')
         layout.addWidget(self.status)
+        self.motion_status = self.label('')
+        self.motion_status.setAccessibleName('VTube Studio 움직임 상태')
+        self.motion_status.hide()
+        layout.addWidget(self.motion_status)
         self.last_timing = self.label('')
         self.last_timing.hide()
         layout.addWidget(self.last_timing)
@@ -164,16 +175,23 @@ class StudioPanel(QWidget):
         self.row(form, 'obs_source', 'OBS 텍스트 소스 이름')
         self.row(form, 'secret_obs', 'OBS 비밀번호', secret=True)
         self.row(form, 'voice', '로컬 합성 음성 사용')
-        self.row(form, 'vts', 'VTube Studio 움직임 사용 (합성 음성 필요)')
+        self.row(form, 'vts', 'VTube Studio 움직임 사용')
         self.row(form, 'vts_port', 'VTube Studio 포트')
+        self.row(form, 'vts_idle', '대기 움직임 강도', choices=IDLE_CHOICES)
         self.row(form, 'video', 'YouTube 영상 ID (리허설은 비워 두기)')
+        self.button(layout, 'VTube Studio 권한과 입력 확인', lambda: self.check('vts'))
+        motion_tests = QHBoxLayout()
+        layout.addLayout(motion_tests)
+        self.button(motion_tests, '입 열기 시험', lambda: self.check('vts-mouth'))
+        self.button(motion_tests, '좌우 시선 시험', lambda: self.check('vts-gaze'))
+        self.button(motion_tests, '고개 움직임 시험', lambda: self.check('vts-head'))
         self.button(layout, 'OBS 자막 연결 확인', lambda: self.check('obs'))
         self.button(layout, '시험 문구 소리 내어 재생', lambda: self.check('sound'))
-        self.button(layout, 'VTube Studio 권한과 입력 확인', lambda: self.check('vts'))
         self.button(layout, 'OBS 비밀번호 보관', lambda: self.keep('obs'))
         self.button(layout, '보관한 OBS 비밀번호 지우기', lambda: self.forget('obs'))
         layout.addStretch()
-        self.button(footer, '승인형 방송 리허설 열기', self.launch_relay, primary=True)
+        self.button(footer, '수동 승인으로 시작', self.launch_relay, primary=True)
+        self.button(footer, '이번 연결에서 자동 출력', lambda: self.launch_relay(automatic=True))
 
     def apps_tab(self):
         layout, form, footer = self.tab('3. 앱 연동', 'Ai-project를 쓰지 않아도 방송 리허설과 디스코드 봇을 실행할 수 있어요.')
@@ -292,8 +310,10 @@ class StudioPanel(QWidget):
     def check(self, kind):
         config = self.save()
         env = self.environ(config, kind)
-        if kind == 'vts':
-            label = 'VTube Studio에서 NewAI 플러그인 허용을 선택해 주세요.'
+        if kind.startswith('vts'):
+            if self.relay and self.relay.poll() is None:
+                raise RuntimeError('열려 있는 수동 방송 창을 먼저 닫고 움직임을 시험해 주세요.')
+            label = 'VTube Studio에서 플러그인 권한을 허용한 뒤 캐릭터를 봐 주세요.'
         else:
             label = '선택한 항목을 점검하는 중이에요.'
 
@@ -309,30 +329,43 @@ class StudioPanel(QWidget):
     def launch_discord(self):
         config = self.save()
         self.checked_python()
-        self.start('디스코드 봇 시작 중', [available_node(), str(ROOT / 'index.js')], self.environ(config, 'discord'), live=True)
+        self.start('디스코드 봇 시작 중', [available_node(), str(ROOT / 'index.js')], self.environ(config, 'discord'), live='discord')
         self.stop.setText('디스코드 봇 중지')
 
-    def launch_relay(self):
+    def launch_relay(self, *, automatic=False):
         if self.relay and self.relay.poll() is None:
             raise RuntimeError('리허설 창이 이미 열려 있어요. 그 창에서 Ctrl+C를 누르면 중지할 수 있어요.')
         config = self.save()
         flags = [f'--{key}' for key in ('obs', 'voice', 'vts') if config[key]]
-        if config['vts'] and not config['voice']:
-            raise RuntimeError('VTube Studio 움직임을 쓰려면 로컬 합성 음성을 켜 주세요.')
-        if video := self.entries['video'].text().strip():
+        video = self.entries['video'].text().strip()
+        if video:
             if not re.fullmatch(r'[A-Za-z0-9_-]{11}', video):
                 raise RuntimeError('YouTube 주소 대신 영상 ID 11글자를 넣어 주세요.')
             flags.extend(['--video-id', video])
         args = [self.checked_python(), str(HERE / 'ua_broadcast.py'), *flags]
+        env = self.environ(config, 'obs' if config['obs'] else '')
+        if automatic:
+            if not video or not (config['obs'] or config['voice']):
+                raise RuntimeError('자동 출력은 YouTube 영상 ID와 OBS 자막 또는 음성을 켠 뒤 사용할 수 있어요.')
+            if QMessageBox.question(self, '이번 연결에서 자동 출력',
+                                    '새 !ua 질문에 대한 답을 한 건씩 승인하지 않고 내보내요. '
+                                    '욕설 검사가 모든 표현을 막는 것은 아니에요. 이번 연결에서만 시작할까요?',
+                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                return
+            self.stopping_auto = False
+            self.start('자동 출력 준비 중 · 아직 내보내지 않아요.', [*args, '--auto'], env, live='auto')
+            self.stop.setText('자동 출력 중지')
+            return
         options = {'creationflags': subprocess.CREATE_NEW_CONSOLE} if os.name == 'nt' else {}
         if os.name != 'nt':
             if not (terminal := shutil.which('x-terminal-emulator')):
                 raise RuntimeError('이 시스템에서는 동봉 안내의 콘솔 실행 방법을 사용해 주세요.')
             args = [terminal, '-e', *args]
-        self.relay = subprocess.Popen(args, cwd=ROOT, env=self.environ(config, 'obs' if config['obs'] else ''), **options)
+        self.relay = subprocess.Popen(args, cwd=ROOT, env=env, **options)
         self.status.setText('리허설 창을 열었어요. 공개할 답을 검토한 뒤 ‘공개’를 입력하세요. Ctrl+C로 중지해요.')
 
-    def start(self, stage, command, env, callback=None, *, live=False):
+    def start(self, stage, command, env, callback=None, *, live=None):
         process = QProcess(self)
         if os.name == 'nt':
             command = [sys.executable, str(HERE / 'ua_windows_job.py'), *command]
@@ -345,6 +378,8 @@ class StudioPanel(QWidget):
         process.setProcessEnvironment(qenv)
         process.setWorkingDirectory(str(ROOT))
         self.last_timing.hide()
+        self.motion_status.hide()
+        self.motion_problem = False
         if env.get('NEWAI_LOG') == 'debug':
             def timing():
                 for line in bytes(process.readAllStandardError()).splitlines():
@@ -363,12 +398,23 @@ class StudioPanel(QWidget):
         else:
             process.setStandardErrorFile(QProcess.nullDevice())
 
+        pending = b''
+
         def read():
-            data = bytes(process.readAllStandardOutput()).decode('utf-8', 'replace')
+            nonlocal pending
+            raw = bytes(process.readAllStandardOutput())
             if callback:
-                self.output = (self.output + data)[-2048:]
-            if live and 'NewAI 봇이 준비됐어요.' in data:
-                self.status.setText('유아 봇이 준비됐어요. 서버 채널에서 봇을 멘션해 질문하세요.')
+                self.output = (self.output + raw.decode('utf-8', 'replace'))[-2048:]
+            if not live:
+                return
+            lines = (pending + raw).split(b'\n')
+            pending = lines.pop()[-2048:]
+            for line in lines:
+                text = line.decode('utf-8', 'replace').strip()
+                if live == 'discord' and 'NewAI 봇이 준비됐어요.' in text:
+                    self.status.setText('유아 봇이 준비됐어요. 서버 채널에서 봇을 멘션해 질문하세요.')
+                if live == 'auto' and not self.stopping_auto:
+                    self.auto_update(text)
 
         process.readyReadStandardOutput.connect(read)
         process.finished.connect(lambda code, _: (read(), self.finished(process, code, live)))
@@ -377,6 +423,21 @@ class StudioPanel(QWidget):
         self.stop.setText('이 단계 중지')
         self.status.setText(stage)
         process.start(command[0], command[1:])
+
+    def auto_update(self, text):
+        if code := AUTO_LINES.get(text):
+            self.status.setText(AUTO_MESSAGES[code] if code in ('auto_ready', 'auto_ended') else
+                                f'자동 출력 중 · {AUTO_MESSAGES[code]}')
+            if code == 'auto_ready':
+                self.progress.hide()
+        if code := MOTION_LINES.get(text):
+            # An accepted head signal must not hide a missing input or a mouth conflict.
+            if code == 'vts_motion' and self.motion_problem:
+                return
+            self.motion_problem = code not in ('vts_connected', 'vts_motion', 'vts_permission_wait',
+                                               'vts_inputs_restored', 'vts_mouth_restored')
+            self.motion_status.setText(VTS_MESSAGES[code])
+            self.motion_status.show()
 
     def finished(self, process, code, live):
         if self.process is not process:
@@ -391,13 +452,21 @@ class StudioPanel(QWidget):
             self.call(lambda: self.result(code, self.output.strip()))
         else:
             self.sequence = None
-            if live:
+            if live == 'auto':
+                self.motion_status.hide()
+                self.status.setText(AUTO_MESSAGES['auto_ended'] if self.stopping_auto or code == 0 else
+                                    '자동 출력이 중단됐어요. YouTube 영상 ID, 모델과 출력 연결을 확인해 주세요.')
+                self.stopping_auto = False
+            elif live == 'discord':
                 self.status.setText('디스코드 봇이 종료됐어요. 예기치 않게 종료됐다면 토큰과 모델을 확인하세요.')
             else:
                 self.status.setText(f'‘{self.stage}’ 단계에서 멈췄어요. 연결이나 설치 상태를 확인하고 다시 시도해 주세요.')
 
     def stop_task(self):
         self.sequence = self.result = None
+        if self.stop.text() == '자동 출력 중지':
+            self.stopping_auto = True
+            self.status.setText('자동 출력을 중지하는 중이에요.')
         if self.process:
             if os.name != 'nt' and self.process.processId():
                 try:

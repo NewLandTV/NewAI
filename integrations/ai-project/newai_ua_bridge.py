@@ -124,8 +124,11 @@ class NewAIUABridge:
         with self.lock:
             self._start_model()
 
-    def _answer(self, message):
+    def _answer(self, message, *, broadcast=''):
         self._start_model()
+        if broadcast:
+            return self.worker.exchange({'prompt': message, 'history': [], 'voice': self.voice,
+                                         'broadcast': broadcast}, 'answer', 55 if self.voice else 130).strip()[:350]
         if monotonic() - self.last_turn >= 900:
             self.history.clear()
         text = self.worker.exchange({'prompt': message, 'history': list(self.history) if self.rehearsal else [],
@@ -135,13 +138,12 @@ class NewAIUABridge:
             self.last_turn = monotonic()
         return text[:350]
 
-    def get_response(self, message):
-        """Ai-project Studio/CLI contract: an iterable of strings; never tool commands."""
+    def _response(self, message, *, broadcast=''):
         if not isinstance(message, str) or not (text := message.strip()[:420]):
             return
         with self.lock:
             try:
-                result = self._answer(text)
+                result = self._answer(text, broadcast=broadcast)
             except (OSError, RuntimeError):
                 if self.worker:
                     self.worker.close()
@@ -149,6 +151,13 @@ class NewAIUABridge:
                 raise
         if result:
             yield result
+
+    def get_response(self, message):
+        """Ai-project Studio/CLI contract: an iterable of strings; never tool commands."""
+        return self._response(message)
+
+    def broadcast_candidate(self, message, *, retry=False):
+        return self._response(message, broadcast='retry' if retry else 'first')
 
     def prepare_voice(self):
         if not self.voice:

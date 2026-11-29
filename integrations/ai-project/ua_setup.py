@@ -17,7 +17,7 @@ PRESETS = json.loads((ROOT / 'model/ua-presets.json').read_text(encoding='utf-8'
 CONFIG = (Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'NewAI' if os.name == 'nt' else
           Path.home() / '.config' / 'newai') / 'studio-dev.json'
 DEFAULTS = {'preset': 'quality', 'ai_project': '', 'obs': False, 'obs_port': '4455', 'obs_source': 'Answer Text',
-            'voice': False, 'discord_voice': False, 'vts': False, 'vts_port': '8001', 'debug': False}
+            'voice': False, 'discord_voice': False, 'vts': False, 'vts_port': '8001', 'vts_idle': 'normal', 'debug': False}
 SECRETS = {'obs': 'NEWAI_OBS_PASSWORD', 'discord': 'DISCORD_BOT_TOKEN'}
 
 
@@ -31,6 +31,8 @@ def read_config(path=CONFIG):
     config = {key: saved[key] if type(saved.get(key)) is type(default) else default for key, default in DEFAULTS.items()}
     if config['preset'] not in PRESETS:
         config['preset'] = DEFAULTS['preset']
+    if config['vts_idle'] not in ('off', 'soft', 'normal'):
+        config['vts_idle'] = DEFAULTS['vts_idle']
     return config
 
 
@@ -89,7 +91,8 @@ def runtime_env(config, *, root=ROOT):
     env.update(NEWAI_ROOT=str(root), NEWAI_PYTHON=str(runtime_python(root)), NEWAI_ENGINE='ua',
                NEWAI_UA_PRESET=config['preset'], NEWAI_LOG='debug' if config['debug'] else 'off',
                NEWAI_VOICE='1' if config['discord_voice'] else '0', NEWAI_OBS_PORT=config['obs_port'],
-               NEWAI_OBS_SOURCE=config['obs_source'], NEWAI_VTS_PORT=config['vts_port'], PYTHONIOENCODING='utf-8')
+               NEWAI_OBS_SOURCE=config['obs_source'], NEWAI_VTS_PORT=config['vts_port'],
+               NEWAI_VTS_IDLE=config['vts_idle'], PYTHONIOENCODING='utf-8')
     return env
 
 
@@ -127,6 +130,7 @@ def prepare_steps(config, *, python=sys.executable, root=ROOT):
     if config['voice'] or config['discord_voice']:
         yield '음성 실행 도구 설치', [str(venv), '-m', 'pip', 'install', '-r', str(root / 'model/requirements-voice.txt')]
         yield '음성 모델 다운로드 및 확인', [*download, 'voice' if config['discord_voice'] else 'canora']
+    yield '설치 도구 호환성 확인', [str(venv), '-m', 'pip', 'check']
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -138,7 +142,7 @@ def discord_check(token):
     if not token or not re.fullmatch(r'[\w.-]{20,200}', token, re.ASCII):
         raise RuntimeError('Discord 개발자 포털의 봇 토큰을 입력해 주세요.')
     request = Request('https://discord.com/api/v10/users/@me', headers={'Authorization': 'Bot ' + token,
-                       'User-Agent': 'NewLandTV NewAI dev (https://github.com/NewLandTV/NewAI, 1.1.0-dev)'})
+                       'User-Agent': 'NewLandTV NewAI dev (https://github.com/NewLandTV/NewAI, 1.2.0-dev)'})
     try:
         with build_opener(NoRedirect).open(request, timeout=7) as response:
             bot = json.loads(response.read(16_384))

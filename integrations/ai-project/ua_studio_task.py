@@ -25,10 +25,13 @@ def run(task):
             bridge.prepare_voice()
             bridge.read_aloud('안녕하세요, 유아예요. 지금은 시험 재생이에요.')
         return '시험 음성 재생을 마쳤어요.'
-    if task == 'vts':
+    if task in ('vts', 'vts-mouth', 'vts-gaze', 'vts-head'):
         with VTS(os.environ['NEWAI_VTS_PORT']) as vts:
-            count = len(vts.controls)
-        return f'VTube Studio에 연결했어요. 입력 {count}개가 보이지만 실제 모델 매핑은 아직 확인하지 않았어요.'
+            if task == 'vts':
+                return vts.check_mapping()
+            group = task[4:]
+            vts.test_motion(group)
+        return '신호를 보냈어요. 캐릭터가 움직이지 않았다면 모델 설정에서 해당 입력 매핑을 확인해 주세요.'
     if task == 'discord':
         return discord_check(os.getenv('DISCORD_BOT_TOKEN', ''))
     raise RuntimeError('지원하지 않는 점검이에요.')
