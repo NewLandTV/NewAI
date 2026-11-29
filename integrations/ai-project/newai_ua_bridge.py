@@ -102,7 +102,7 @@ class NewAIUABridge:
         self.preset = preset
         self.node = os.getenv('NEWAI_NODE', 'node')
         self.worker_command = tuple(worker_command) if worker_command is not None else None
-        self.worker = self.speech = None
+        self.worker = self.speech = self.next_speech = None
         self.rehearsal = rehearsal
         self.voice = voice
         self.history = deque(maxlen=3)
@@ -171,16 +171,30 @@ class NewAIUABridge:
         if not shutil.which('ffplay'):
             raise RuntimeError('음성을 재생하려면 ffplay를 설치하고 실행 경로에 추가해 주세요.')
         started = monotonic()
-        self.speech = Worker([self.python, '-u', str(self.root / 'model/speech_runtime.py'), '--tts-only'], self.root)
+        self.speech = self._voice_worker()
         try:
-            self.speech.exchange_data({'operation': 'warm'}, 'warmed', 75)
-        except BaseException:
-            self.speech.close()
-            self.speech = None
-            raise
+            self.next_speech = self._voice_worker()
+        except (OSError, RuntimeError):
+            # A second copy is an optimization, not a requirement for voice output.
+            diagnostic('tts_sequential')
         diagnostic('tts_warm', ms=round((monotonic() - started) * 1000))
 
-    def read_aloud(self, answer, *, motion=None, approved_at=None):
+    def _voice_worker(self):
+        worker = Worker([self.python, '-u', str(self.root / 'model/speech_runtime.py'), '--tts-only', '--threads', '1'], self.root)
+        try:
+            worker.exchange_data({'operation': 'warm'}, 'warmed', 75)
+        except BaseException:
+            worker.close()
+            raise
+        return worker
+
+    def _close_voice(self):
+        for name in ('speech', 'next_speech'):
+            if worker := getattr(self, name):
+                setattr(self, name, None)
+                worker.close()
+
+    def read_aloud(self, answer, *, motion=None, caption=None, approved_at=None):
         if not self.voice:
             return
         player = shutil.which('ffplay')
@@ -190,15 +204,17 @@ class NewAIUABridge:
             try:
                 self._start_voice()
 
-                def synth(text):
-                    encoded = self.speech.exchange({'operation': 'tts', 'text': text}, 'speech', 75)
-                    return base64.b64decode(encoded, validate=True)
+                def synth_with(worker):
+                    def synth(text):
+                        encoded = worker.exchange({'operation': 'tts', 'text': text}, 'speech', 75)
+                        return base64.b64decode(encoded, validate=True)
+                    return synth
 
-                return play_approved(answer, synth, Player(player), motion=motion, approved_at=approved_at)
-            except (OSError, RuntimeError, ValueError, KeyboardInterrupt):
-                if self.speech is not None:
-                    self.speech.close()
-                    self.speech = None
+                return play_approved(answer, synth_with(self.speech), Player(player),
+                                     parallel=synth_with(self.next_speech) if self.next_speech else None,
+                                     motion=motion, caption=caption, approved_at=approved_at)
+            except BaseException:
+                self._close_voice()
                 raise
 
     def reset(self):
@@ -208,11 +224,12 @@ class NewAIUABridge:
     def close(self):
         with self.lock:
             self.history.clear()
-            for name in ('worker', 'speech'):
-                process = getattr(self, name)
-                if process is not None:
-                    process.close()
-                    setattr(self, name, None)
+            try:
+                if self.worker is not None:
+                    self.worker.close()
+                    self.worker = None
+            finally:
+                self._close_voice()
 
     def __enter__(self):
         return self

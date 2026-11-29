@@ -12,10 +12,12 @@ def build(version, commit, output):
     archive = subprocess.check_output(['git', 'archive', '--format=zip', '--prefix', prefix, commit])
     output.mkdir(parents=True, exist_ok=True)
     path = output / f'NewAI-{version}-windows.zip'
+    launcher = prefix + 'NewAI.cmd'
     with ZipFile(BytesIO(archive)) as source, ZipFile(path, 'w', compression=ZIP_DEFLATED) as package:
+        source.getinfo(launcher)  # A ZIP without its launcher is not an installer.
         for item in source.infolist():
             data = source.read(item)
-            if item.filename == prefix + 'Install-NewAI.cmd':
+            if item.filename == launcher:
                 data = data.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
             package.writestr(item, data)
     with path.open('rb') as handle:
@@ -29,4 +31,4 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     parser.add_argument('--commit', default='HEAD')
     args = parser.parse_args()
-    build('v1.2.0-dev', args.commit, args.output)
+    build('v1.3.0-dev', args.commit, args.output)

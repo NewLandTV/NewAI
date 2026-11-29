@@ -231,6 +231,8 @@ class PlaybackEnvelope:
         self.step = step
         self.levels = deque()
         self.due = None
+        self.current = None
+        self.updated = 0.
         self.lock = Lock()
 
     def queue(self, pcm):
@@ -240,8 +242,15 @@ class PlaybackEnvelope:
                 self.due = monotonic()
             self.levels.extend(levels)
 
+    def follow(self, level):
+        with self.lock:
+            self.current = level
+            self.updated = monotonic()
+
     def sample(self, now):
         with self.lock:
+            if self.current is not None and now - self.updated < .16:
+                return self.current
             level = None
             while self.levels and self.due <= now:
                 level = self.levels.popleft()
@@ -254,6 +263,8 @@ class PlaybackEnvelope:
         with self.lock:
             self.levels.clear()
             self.due = None
+            self.current = None
+            self.updated = 0.
 
 
 def console_status(code, _error_id=None):

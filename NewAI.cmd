@@ -3,7 +3,7 @@ setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
 if not exist "package-lock.json" (
-    echo NewAI ZIP을 모두 풀고 이 파일을 다시 열어 주세요.
+    echo NewAI ZIP을 모두 풀고 NewAI.cmd를 다시 열어 주세요.
     if /I not "%~1"=="--smoke" pause
     exit /b 1
 )

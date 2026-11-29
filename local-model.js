@@ -4,6 +4,18 @@ const path = require('node:path');
 const { diagnostic } = require('./diagnostics');
 
 const runtimeEnv = /^(PATH|SYSTEMROOT|WINDIR|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|TMP|TEMP|LANG|LC_ALL|LD_LIBRARY_PATH|DYLD_LIBRARY_PATH|NEWAI_MODEL_ROOT|NEWAI_GGUF|NEWAI_THREADS|NEWAI_GPU|NEWAI_UA_PRESET|HF_HOME|HF_HUB_OFFLINE|TRANSFORMERS_OFFLINE|CUDA_VISIBLE_DEVICES|OMP_NUM_THREADS)$/i;
+const fault = (code, message) => Object.assign(new Error(message), { code });
+const wireErrors = {
+    model_files: ['MODEL_FILES', '선택한 언어 모델 파일을 찾지 못했어요.'],
+    model_start_failed: ['MODEL_START', '로컬 언어 모델을 열지 못했어요.'],
+    generation_timed_out: ['TIMEOUT', '로컬 생성 시간이 초과됐어요.'],
+    speech_files: ['VOICE_FILES', '음성 파일이 없거나 맞지 않아요.'],
+    speech_tools: ['VOICE_TOOLS', '로컬 음성 도구를 불러오지 못했어요.'],
+    speech_load: ['VOICE_WARM', '로컬 음성 모델을 열지 못했어요.'],
+    speech_warm: ['VOICE_WARM', '로컬 음성 모델을 준비하지 못했어요.'],
+    speech_stt: ['VOICE_STT', '로컬 음성 인식에 실패했어요.'],
+    speech_tts: ['VOICE_TTS', '로컬 음성 합성에 실패했어요.'],
+};
 
 class ModelProcess {
     constructor(script, args, { python = process.env.NEWAI_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
@@ -19,22 +31,22 @@ class ModelProcess {
                 if (!this.pending || message.type !== this.pending.type) throw new Error('예상하지 못한 모델 응답이에요.');
                 if (message.type === 'answer') diagnostic('answer', { ms: message.generation_ms, first_ms: message.first_ms });
                 if (message.type === 'warmed') diagnostic('voice_warm', { ms: message.ms });
-                const error = message.error === 'generation_timed_out'
-                    ? Object.assign(new Error('로컬 생성 시간이 초과됐어요.'), { code: 'TIMEOUT' })
-                    : message.error ? new Error('로컬 추론에 실패했어요.') : null;
+                const known = Object.hasOwn(wireErrors, message.error) && wireErrors[message.error];
+                const error = message.error ? fault(...(known || ['MODEL_GENERATION', '로컬 모델이 응답을 만들지 못했어요.'])) : null;
                 this.finish(error, message.text);
             } catch (error) {
                 this.close(error);
             }
         });
-        this.child.on('error', () => this.close(new Error('로컬 모델 실행 파일을 열지 못했어요.')));
+        this.child.on('error', () => this.close(fault('RUNTIME_START', '로컬 실행 도구를 열지 못했어요.')));
         this.child.stdin.on('error', () => this.close());
-        this.child.on('close', () => this.close(new Error('로컬 모델 실행이 종료됐어요.')));
+        this.child.on('close', () => this.close(fault('RUNTIME_EXIT', '로컬 실행 도구가 종료됐어요.')));
     }
 
     waitFor(type, milliseconds) {
         return new Promise((resolve, reject) => {
-            const timer = setTimeout(() => this.close(new Error('로컬 모델 응답 시간이 초과됐어요.')), milliseconds);
+            const timer = setTimeout(() => this.close(fault(type === 'ready' ? 'RUNTIME_START_TIMEOUT' : 'TIMEOUT',
+                '로컬 응답 시간이 초과됐어요.')), milliseconds);
             this.pending = { type, resolve, reject, timer };
         });
     }

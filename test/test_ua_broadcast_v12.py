@@ -40,15 +40,18 @@ class AutoOutputTests(unittest.TestCase):
 
     def assert_silent(self):
         self.obs.update_obs_text.assert_not_called()
+        self.obs.update_caption.assert_not_called()
         self.bridge.read_aloud.assert_not_called()
 
     def test_auto_passes_same_clean_text_to_both_output_channels(self):
         self.bridge.broadcast_candidate.return_value = ['반가워요.\x1b\u202e']
+        self.bridge.read_aloud.side_effect = lambda _, *, caption, **kwargs: caption('반가워요.')
         with patch('builtins.input', side_effect=AssertionError('operator prompt')):
             self.assertTrue(self.send())
         self.bridge.broadcast_candidate.assert_called_once_with('질문', retry=False)
-        self.obs.update_obs_text.assert_called_once_with('Answer Text', '반가워요.')
-        self.bridge.read_aloud.assert_called_once_with('반가워요.', motion=None, approved_at=ANY)
+        self.obs.update_obs_text.assert_not_called()
+        self.obs.update_caption.assert_called_once_with('반가워요.')
+        self.bridge.read_aloud.assert_called_once_with('반가워요.', motion=None, caption=self.obs.update_caption, approved_at=ANY)
         self.notice.assert_called_once_with('auto_sent')
 
     def test_blocked_draft_is_not_sent_and_clean_regeneration_can_pass(self):
@@ -56,11 +59,12 @@ class AutoOutputTests(unittest.TestCase):
         self.assertTrue(self.send())
         self.assertEqual(self.bridge.broadcast_candidate.call_args_list, [call('질문', retry=False), call('질문', retry=True)])
         self.assertEqual(self.notice.call_args_list, [call('auto_retry'), call('auto_sent')])
-        self.obs.update_obs_text.assert_called_once_with('Answer Text', '다른 질문을 부탁해요.')
-        self.bridge.read_aloud.assert_called_once_with('다른 질문을 부탁해요.', motion=None, approved_at=ANY)
+        self.obs.update_obs_text.assert_not_called()
+        self.obs.update_caption.assert_not_called()
+        self.bridge.read_aloud.assert_called_once_with('다른 질문을 부탁해요.', motion=None, caption=self.obs.update_caption, approved_at=ANY)
 
     def test_second_block_and_empty_stay_silent(self):
-        self.bridge.broadcast_candidate.side_effect = [[''], ['개 새 끼']]
+        self.bridge.broadcast_candidate.side_effect = [[''], ['멀쩡한 첫 문장이에요. ', '개 새 끼']]
         self.assertFalse(self.send())
         self.assert_silent()
         self.assertEqual(self.notice.call_args_list, [call('auto_retry'), call('auto_blocked')])
@@ -99,7 +103,9 @@ class AutoOutputTests(unittest.TestCase):
         with patch('ua_broadcast.time', return_value=10), patch('ua_broadcast.sleep'), patch('builtins.print'):
             follow(chat, self.bridge, self.obs, True, automatic=True)
         self.bridge.broadcast_candidate.assert_called_once_with('새 질문', retry=False)
-        self.obs.update_obs_text.assert_called_once()
+        self.obs.update_obs_text.assert_not_called()
+        self.obs.update_caption.assert_not_called()
+        self.bridge.read_aloud.assert_called_once()
 
     def test_auto_without_live_video_and_output_exits_before_connecting(self):
         for flags in (['--obs', '--auto'], ['--video-id', 'abcdefghijk', '--auto']):

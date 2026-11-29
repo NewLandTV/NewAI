@@ -17,8 +17,12 @@ from fetch_runtime import PACKS, ROOT, checksum
 MAX_INPUT = 48_000 * 2 * 2 * 12
 
 
+class SpeechAssetsError(ValueError):
+    pass
+
+
 class Speech:
-    def __init__(self, root, *, tts_only=False):
+    def __init__(self, root, *, tts_only=False, threads=2, asr_path=None):
         import numpy as np
         import onnxruntime as ort
 
@@ -26,12 +30,15 @@ class Speech:
         self.asr = None
         if not tts_only:
             from faster_whisper import WhisperModel
-            self.asr = WhisperModel(str(root / 'whisper'), device='cpu', compute_type='int8',
+            location = asr_path if asr_path is not None else root / 'whisper'
+            if not all((location / name).is_file() for name in ('model.bin', 'config.json', 'tokenizer.json')):
+                raise SpeechAssetsError('Whisper model is missing')
+            self.asr = WhisperModel(str(location), device='cpu', compute_type='int8',
                                     local_files_only=True, cpu_threads=2, num_workers=1)
         home = root / 'canora'
         frontend = home / 'g2p_ko.py'
         if checksum(frontend) != PACKS['canora'][2]['g2p_ko.py']:
-            raise ValueError('Canora 발음 표기 파일의 체크섬이 달라요.')
+            raise SpeechAssetsError('Canora pronunciation asset does not match')
         spec = importlib.util.spec_from_file_location('newai_canora_g2p', frontend)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -39,9 +46,12 @@ class Speech:
         self.vocab = json.loads((home / 'config.json').read_text(encoding='utf-8'))['vocab']
         self.voice = np.fromfile(home / 'voices/seoyeon.bin', dtype='<f4').reshape(510, 256)
         options = ort.SessionOptions()
-        options.intra_op_num_threads = 2
+        options.intra_op_num_threads = threads
         options.inter_op_num_threads = 1
-        self.tts = ort.InferenceSession(str(home / 'onnx/model_quantized.onnx'), options,
+        weights = home / 'onnx/model_quantized.onnx'
+        if not weights.is_file():
+            raise SpeechAssetsError('Canora model is missing')
+        self.tts = ort.InferenceSession(str(weights), options,
                                        providers=['CPUExecutionProvider'])
 
     def transcript(self, pcm):
@@ -90,6 +100,7 @@ def show(value):
 def serve(model):
     show({'type': 'ready'})
     for line in sys.stdin:
+        operation = None
         try:
             request = json.loads(line)
             operation = request.get('operation')
@@ -108,7 +119,8 @@ def serve(model):
                 raise ValueError('invalid speech request')
         except Exception:
             # Do not log utterances, transcripts or exception text that may contain them.
-            show({'type': 'speech', 'error': 'speech_unavailable'})
+            code = {'warm': 'speech_warm', 'stt': 'speech_stt', 'tts': 'speech_tts'}.get(operation, 'speech_unavailable')
+            show({'type': 'warmed' if operation == 'warm' else 'speech', 'error': code})
 
 
 if __name__ == '__main__':
@@ -117,5 +129,17 @@ if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--root', type=Path, default=ROOT)
     cli.add_argument('--tts-only', action='store_true')
+    cli.add_argument('--threads', type=int, choices=(1, 2), default=2)
     args = cli.parse_args()
-    serve(Speech(args.root, tts_only=args.tts_only))
+    try:
+        model = Speech(args.root, tts_only=args.tts_only, threads=args.threads)
+    except (FileNotFoundError, SpeechAssetsError):
+        show({'type': 'ready', 'error': 'speech_files'})
+        sys.exit(1)
+    except ImportError:
+        show({'type': 'ready', 'error': 'speech_tools'})
+        sys.exit(1)
+    except Exception:
+        show({'type': 'ready', 'error': 'speech_load'})
+        sys.exit(1)
+    serve(model)

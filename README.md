@@ -6,7 +6,11 @@ NewAI는 내 컴퓨터의 모델로 답하는 디스코드 봇이에요. 설치�
 
 **기본값은 [일상 대화 검색 모델](docs/daily-model.md) 그대로예요.** 새로운 문맥 생성과 음성은 아래처럼 직접 켤 수 있어요. [출처·평가·학습 재현 보고서](docs/context-voice.md)에는 두 모델의 실제 응답과 실패 사례를 함께 실었어요.
 
-## v1.2.0-dev · 유아 방송 사전 테스트
+## v1.3.0-dev · 디스코드 음성 및 방송 자막 사전 테스트
+
+[Windows 설치·디스코드 점검](docs/install-v1.3-dev.md) · [음성 모델과 재생 측정](docs/ua-v13-report.md). ZIP을 새 폴더에 모두 풀고 **`NewAI.cmd`**를 열어요. 작업대 첫 탭에서 디스코드용 로컬 텍스트·음성을 각각 시험할 수 있어요. OBS는 음성을 켜면 재생에 맞춰 자막을 표시해요. 수동 승인이 기본이며 Ai-project는 선택 사항이에요.
+
+### 이전 v1.2.0-dev · 유아 방송 사전 테스트
 
 [테스트판 다운로드](https://github.com/NewLandTV/NewAI/releases/tag/v1.2.0-dev) · [설치·장비 점검 안내](docs/install-v1.2-dev.md) · [사전 검수 결과](docs/ua-v12-report.md). Windows에서는 ZIP을 새 폴더에 모두 풀고 `Install-NewAI.cmd`를 열어요. 수동 승인이 기본이며, 이번 연결에서만 검사형 자동 출력을 선택할 수 있어요. VTube Studio의 입·시선·고개를 각각 시험할 수 있어요.
 
