@@ -1,11 +1,10 @@
 """Synthesize and play only an approved reply. Buffers never touch disk."""
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import nullcontext
-import io
 import re
 import os
 import subprocess
-from threading import Condition, Lock, Thread
+from threading import Condition, Event, Lock, Thread
 from time import monotonic
 import unicodedata
 
@@ -15,7 +14,11 @@ from ua_vts import pcm_levels
 
 BYTES_PER_SECOND = 192_000
 LEVEL_STEP = .025
-CLOCK = re.compile(r'^\s*(-?\d+(?:\.\d+)?|nan)\s+(?:M-A|A-V)?:')
+CAPTION_FEED_BYTES = 12_288  # 64 ms of 48 kHz stereo PCM
+CAPTION_CLOCK_GRACE = .25
+CLOCK = re.compile(r'^\s*([+-]?(?:1\.\#(?:IND|QNAN)|nan(?:\(ind\))?|\d+(?:[.,]\d+)?))'
+                   r'\s+(?:(?:M-[AV]|A-V)\s*)?:', re.IGNORECASE)
+STATUS_BREAK = re.compile(rb'[\r\n]')
 
 
 def speech_chunks(answer):
@@ -31,6 +34,32 @@ def speech_chunks(answer):
     return [clean] if clean else []
 
 
+class BufferedCaptionClock:
+    """Caption-only estimate, bounded by PCM already delivered to the audio player."""
+    def __init__(self):
+        self.bytes = 0
+        self.seconds = 0.
+        self.updated_at = None
+
+    def limit(self):
+        # Never cross a chunk boundary if even its first sample is still in synthesis.
+        return max(0, self.bytes - 4) / BYTES_PER_SECOND
+
+    def deliver(self, size, now):
+        if self.updated_at is None:
+            self.updated_at = now + CAPTION_CLOCK_GRACE
+        elif self.advance(now) == self.limit():
+            self.updated_at = now + .08  # A little time for a starved player to resume.
+        self.bytes += size
+
+    def advance(self, now):
+        if self.updated_at is None or now < self.updated_at:
+            return None
+        self.seconds = min(self.limit(), self.seconds + (now - self.updated_at))
+        self.updated_at = now
+        return self.seconds
+
+
 class Player:
     def __init__(self, ffplay):
         self.ffplay = ffplay
@@ -38,37 +67,81 @@ class Player:
         self.reader = None
         self.audio_error = False
         self.observe = None
+        self.estimate = None
+        self.caption_clock = BufferedCaptionClock()
+        self.clock_lock = Lock()
+        self.stop_estimate = Event()
+        self.clock_thread = None
 
     def options(self):
         return []
 
     def read_status(self):
-        with io.TextIOWrapper(self.proc.stderr, encoding='utf-8', errors='replace', newline=None) as stream:
-            for line in stream:
-                self.status_line(line)
+        # ffplay usually terminates a tick with CR, not LF. Treat it as a complete
+        # record even if no following byte has arrived yet.
+        pending = b''
+        with self.proc.stderr as stream:
+            while data := stream.read1(4096):
+                records = STATUS_BREAK.split(pending + data)
+                pending = records.pop()
+                for record in records:
+                    self.status_line(record.decode('utf-8', errors='replace'))
+            if pending:
+                self.status_line(pending.decode('utf-8', errors='replace'))
 
     def status_line(self, line):
         if clock := CLOCK.match(line):
-            if self.observe is not None and clock[1] != 'nan':
-                self.observe(float(clock[1]))
+            value = clock[1]
+            if value.lstrip('+-').lower().startswith('nan') or '#' in value:
+                return  # Startup placeholders, including older Windows runtimes.
+            seconds = float(value.replace(',', '.'))
+            if seconds >= 0:
+                with self.clock_lock:
+                    self.stop_estimate.set()
+            if self.observe is not None:
+                self.observe(seconds)
         elif line.strip():
             self.audio_error = True
+
+    def estimate_playback(self):
+        while not self.stop_estimate.wait(.03):
+            with self.clock_lock:
+                if self.stop_estimate.is_set() or self.audio_error or self.proc.poll() is not None:
+                    return
+                if (seconds := self.caption_clock.advance(monotonic())) is not None:
+                    self.estimate(seconds)
 
     def environment(self):
         allowed = {'PATH', 'SYSTEMROOT', 'WINDIR', 'HOME', 'USERPROFILE', 'TMP', 'TEMP', 'SDL_AUDIODRIVER',
                    'XDG_RUNTIME_DIR', 'PULSE_SERVER', 'DISPLAY', 'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH'}
         return {key: value for key, value in os.environ.items() if key.upper() in allowed}
 
+    def command(self):
+        return [self.ffplay, '-nodisp', '-autoexit', '-loglevel', 'error', '-stats', *self.options(),
+                '-probesize', '32', '-analyzeduration', '0', '-f', 's16le',
+                '-ar', '48000', '-ac', '2', '-i', 'pipe:0']
+
     def start(self):
-        self.proc = subprocess.Popen([self.ffplay, '-nodisp', '-autoexit', '-loglevel', 'error', '-stats', *self.options(),
-                                      '-probesize', '32', '-analyzeduration', '0', '-f', 's16le',
-                                      '-ar', '48000', '-ac', '2', '-i', 'pipe:0'], stdin=subprocess.PIPE,
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                                      env=self.environment())
+        self.proc = subprocess.Popen(self.command(), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.PIPE, env=self.environment())
         self.reader = Thread(target=self.read_status, daemon=True)
         self.reader.start()
+        if self.estimate is not None:
+            self.clock_thread = Thread(target=self.estimate_playback, daemon=True, name='newai-caption-clock')
+            self.clock_thread.start()
 
     def write(self, pcm):
+        pcm = memoryview(pcm)
+        for start in range(0, len(pcm), CAPTION_FEED_BYTES):
+            if self.estimate is None or self.stop_estimate.is_set():
+                self.write_pcm(pcm[start:])
+                return
+            block = pcm[start:start + CAPTION_FEED_BYTES]
+            self.write_pcm(block)
+            with self.clock_lock:
+                self.caption_clock.deliver(len(block), monotonic())
+
+    def write_pcm(self, pcm):
         self.proc.stdin.write(pcm)
         self.proc.stdin.flush()
 
@@ -80,6 +153,7 @@ class Player:
             raise RuntimeError('로컬 오디오 재생 장치를 열 수 없어요.')
 
     def stop(self):
+        self.stop_estimate.set()
         if self.proc is not None and self.proc.poll() is None:
             self.proc.kill()
             self.proc.wait(timeout=5)
@@ -90,6 +164,8 @@ class Player:
                 pass
         if self.reader is not None:
             self.reader.join(timeout=1)
+        if self.clock_thread is not None:
+            self.clock_thread.join(timeout=1)
 
 
 def glyphs(text):
@@ -151,6 +227,11 @@ class Captions:
                 self.condition.notify_all()
             self.failed = True
 
+    def cancel(self):
+        with self.condition:
+            self.cancelled = True
+            self.condition.notify_all()
+
 
 class PlaybackTimeline:
     def __init__(self, caption, motion):
@@ -181,15 +262,22 @@ class PlaybackTimeline:
             self.length += duration
 
     def observe(self, seconds):
+        self.render(seconds, observed=True)
+
+    def estimate(self, seconds):
+        self.render(seconds, observed=False)
+
+    def render(self, seconds, *, observed):
         if seconds < 0:
             return
-        self.saw_clock = True
         level, count = None, 0
         with self.lock:
-            if self.wait_for_resume and (seconds < self.segments[-1][0] + .04 or
-                                         self.last_clock is not None and seconds < self.last_clock - .08):
-                self.wait_for_resume = False
-            self.last_clock = seconds
+            if observed:
+                self.saw_clock = True
+                if self.wait_for_resume and (seconds < self.segments[-1][0] + .04 or
+                                             self.last_clock is not None and seconds < self.last_clock - .08):
+                    self.wait_for_resume = False
+                self.last_clock = seconds
             for index, (start, duration, levels, left, right, offset, size) in enumerate(self.segments):
                 if index and self.wait_for_resume:
                     break
@@ -204,7 +292,7 @@ class PlaybackTimeline:
                     count = offset + min(size, 1 + int((position - left) * size / max(.001, right - left)))
             if self.captions:
                 self.captions.offer(self.text[:count])
-        if self.motion:
+        if self.motion and observed:
             self.motion.follow(level)
 
     def close(self, *, finish):
@@ -213,7 +301,7 @@ class PlaybackTimeline:
         if not self.captions:
             return
         if finish:
-            # Normal exit only. On ffplay builds without a usable clock, never show text early.
+            # Finish any trailing characters on a normal exit only.
             if not self.saw_clock:
                 diagnostic('playback_clock_missing')
             self.captions.offer(self.text.copy())
@@ -245,6 +333,8 @@ def play_approved(answer, synth, player, *, parallel=None, motion=None, caption=
         with motion if motion is not None else nullcontext() as track:
             timeline = PlaybackTimeline(caption, track)
             player.observe = timeline.observe
+            if caption is not None:
+                player.estimate = timeline.estimate
             completed = False
             try:
                 future = None
@@ -269,6 +359,8 @@ def play_approved(answer, synth, player, *, parallel=None, motion=None, caption=
                     player.finish()
                     completed = True
             finally:
+                if not completed and timeline.captions:
+                    timeline.captions.cancel()
                 try:
                     player.stop()
                 finally:
