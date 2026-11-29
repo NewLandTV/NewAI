@@ -1,0 +1,5 @@
+{
+  "fast": {"label": "빠른 응답 · Qwen3 0.6B Q4", "pack": "ua-fast", "file": "Qwen3-0.6B-Q4_K_M.gguf"},
+  "balanced": {"label": "정밀도 비교 · Qwen3 0.6B Q8", "pack": "ua-balanced", "file": "Qwen3-0.6B-Q8_0.gguf"},
+  "quality": {"label": "품질 우선 · Qwen3 1.7B Q4", "pack": "context", "file": "Qwen3-1.7B-Q4_K_M.gguf"}
+}

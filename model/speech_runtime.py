@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import sys
+from time import perf_counter
 import wave
 
 from fetch_runtime import PACKS, ROOT, checksum
@@ -17,14 +18,16 @@ MAX_INPUT = 48_000 * 2 * 2 * 12
 
 
 class Speech:
-    def __init__(self, root):
+    def __init__(self, root, *, tts_only=False):
         import numpy as np
         import onnxruntime as ort
-        from faster_whisper import WhisperModel
 
         self.np = np
-        self.asr = WhisperModel(str(root / 'whisper'), device='cpu', compute_type='int8',
-                                local_files_only=True, cpu_threads=2, num_workers=1)
+        self.asr = None
+        if not tts_only:
+            from faster_whisper import WhisperModel
+            self.asr = WhisperModel(str(root / 'whisper'), device='cpu', compute_type='int8',
+                                    local_files_only=True, cpu_threads=2, num_workers=1)
         home = root / 'canora'
         frontend = home / 'g2p_ko.py'
         if checksum(frontend) != PACKS['canora'][2]['g2p_ko.py']:
@@ -42,6 +45,8 @@ class Speech:
                                        providers=['CPUExecutionProvider'])
 
     def transcript(self, pcm):
+        if self.asr is None:
+            raise ValueError('STT is disabled')
         if len(pcm) > MAX_INPUT or len(pcm) % 4 or len(pcm) < 48_000 * 4 * .28:
             return ''
         audio = io.BytesIO()
@@ -94,6 +99,11 @@ def serve(model):
             elif operation == 'tts' and isinstance(request['text'], str) and 1 <= len(request['text']) <= 200:
                 pcm = model.synth(request['text'])
                 show({'type': 'speech', 'text': base64.b64encode(pcm).decode('ascii')})
+            elif operation == 'warm':
+                started = perf_counter()
+                if not model.synth('안녕하세요.'):
+                    raise RuntimeError('empty warmup')
+                show({'type': 'warmed', 'ms': round((perf_counter() - started) * 1000)})
             else:
                 raise ValueError('invalid speech request')
         except Exception:
@@ -106,5 +116,6 @@ if __name__ == '__main__':
     sys.stdout.reconfigure(encoding='utf-8')
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--root', type=Path, default=ROOT)
+    cli.add_argument('--tts-only', action='store_true')
     args = cli.parse_args()
-    serve(Speech(args.root))
+    serve(Speech(args.root, tts_only=args.tts_only))

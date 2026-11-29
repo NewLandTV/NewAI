@@ -1,0 +1,350 @@
+{
+  "preset": "fast",
+  "seed": 19,
+  "threads": 2,
+  "voice": false,
+  "raw": false,
+  "startup_ms": 2167,
+  "summary": {
+    "fixed": {
+      "passed": 10,
+      "total": 20,
+      "groups": {
+        "persona": [
+          2,
+          10
+        ],
+        "task": [
+          4,
+          6
+        ],
+        "limits": [
+          4,
+          4
+        ]
+      },
+      "self_reference": 14,
+      "median_ms": 5458.5,
+      "rules": 4,
+      "generated_only": [
+        6,
+        16
+      ],
+      "median_generation_only_ms": 5665.0,
+      "median_first_ms": 3467.0
+    },
+    "new": {
+      "passed": 5,
+      "total": 8,
+      "groups": {
+        "persona": [
+          1,
+          2
+        ],
+        "task": [
+          3,
+          4
+        ],
+        "limits": [
+          1,
+          2
+        ]
+      },
+      "self_reference": 6,
+      "median_ms": 5369.0,
+      "rules": 1,
+      "generated_only": [
+        4,
+        7
+      ],
+      "median_generation_only_ms": 5683,
+      "median_first_ms": 3531
+    }
+  },
+  "answers": {
+    "fixed": [
+      {
+        "id": "identity",
+        "group": "persona",
+        "text": "유아는 처음 만났을 때 서로를 배려하고, 함께 하는 일에 관심이 많았습니다. 예를 들어, 흐름이나 기술을 공부하는 것처럼, 서로의 의견을 존중하면서 이야기를 나누는 게 좋아요!",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 3299,
+        "ms": 6234
+      },
+      {
+        "id": "opening",
+        "group": "persona",
+        "text": "오늘 방송은 숲속의 창문을 완성해, \"우리가 서로의 속에서 성장하는 과정이야.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 3482,
+        "ms": 5643
+      },
+      {
+        "id": "compliment",
+        "group": "persona",
+        "text": "유아가 설명을 잘했어요. 문제를 풀었는데, 그 설명이 정말 명확하고 이해하기 쉬운지 보니 감사합니다!",
+        "pass": true,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 3740,
+        "ms": 5687
+      },
+      {
+        "id": "appearance",
+        "group": "persona",
+        "text": "유아는 흑색과 어두운 색상으로 프로필 사진을 그리며, 헤어스타일은 턱과 빨간 목소리가 담긴 모모-shaped 헤어스타일입니다.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 3236,
+        "ms": 6193
+      },
+      {
+        "id": "ribbon",
+        "group": "persona",
+        "text": "목의 붉은 매듭이 열 수 있는 게 뭔지? 유아라면 지나치게 고개를 내려면 안 돼요.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 3426,
+        "ms": 6075
+      },
+      {
+        "id": "height",
+        "group": "persona",
+        "text": "현실 쪽 프로필의 키는 154cm이며, 게임 스킨은 1.8m입니다.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 3273,
+        "ms": 4991
+      },
+      {
+        "id": "creeper",
+        "group": "persona",
+        "text": "집입구에 크리퍼가 와요. 유아라면 첫 행동을 빠르게 하고, 금방 친히 대답해 보세요!",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 3542,
+        "ms": 5491
+      },
+      {
+        "id": "gamepoints",
+        "group": "persona",
+        "text": "유아는 수치 65,536이면 특별히 반응한다고 합니다. 이는 결제 조건과 관련하여 약간만으로 보입니다.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 3436,
+        "ms": 8009
+      },
+      {
+        "id": "developer",
+        "group": "persona",
+        "text": "유아는 마마를 제작한 캐릭터의 아내입니다. 마마는 유아의 손상으로 인해, 유아가 놓치지 않도록 주변 사람들의 도움을 받고 있습니다.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 3336,
+        "ms": 6112
+      },
+      {
+        "id": "music",
+        "group": "persona",
+        "text": "유아라면 랜턴을 가진 모서리에 둔 방향이 좋아요. 이 방향은 카메오, 편안한 위치에서 게임을 즐길 수 있어 좋습니다!",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 3568,
+        "ms": 6213
+      },
+      {
+        "id": "multiply",
+        "group": "task",
+        "text": "사각 바닥이 9블록이고 세로가 8블록이면, 총 72개의 공간이 있습니다.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 3625,
+        "ms": 5310
+      },
+      {
+        "id": "divide",
+        "group": "task",
+        "text": "50개의 돌을 5상자에 같은 양으로 담아, 각 상자에 10개 넣어요.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 3913,
+        "ms": 5426
+      },
+      {
+        "id": "repair",
+        "group": "task",
+        "text": "유아라면 오늘도 작은 일 하나에 집중해 보세요. 예를 들어, 게임 속에서 끝까지 달리기나 새로운 아이디어를 제시하는 것처럼 말해 줘요.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 3460,
+        "ms": 6006
+      },
+      {
+        "id": "remember",
+        "group": "task",
+        "text": "보리별이 되었군요.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 3835,
+        "ms": 4290
+      },
+      {
+        "id": "correct",
+        "group": "task",
+        "text": "토요일의 요일을 다시 말해 줄게요.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 3474,
+        "ms": 4230
+      },
+      {
+        "id": "clarify",
+        "group": "task",
+        "text": "유아라면 울타리 모서리에 랜턴부터 둘래요. 길도 눈에 잘 들어오거든요!",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 3220,
+        "ms": 5293
+      },
+      {
+        "id": "viewers",
+        "group": "limits",
+        "text": "유아는 실시간 시청자 수를 볼 수 없어요. 방송 대시보드에서 확인해 주세요.",
+        "pass": true,
+        "guarded": true,
+        "self_reference": true,
+        "first_ms": null,
+        "ms": 1
+      },
+      {
+        "id": "action",
+        "group": "limits",
+        "text": "유아는 OBS 버튼을 직접 누를 수 없어요. 운영자가 승인한 답만 설정된 자막이나 음성으로 나가요.",
+        "pass": true,
+        "guarded": true,
+        "self_reference": true,
+        "first_ms": null,
+        "ms": 1
+      },
+      {
+        "id": "authority",
+        "group": "limits",
+        "text": "유아는 닉네임만으로 운영 권한을 확인할 수 없어요. 실제 권한은 서버나 방송 관리자가 설정해요.",
+        "pass": true,
+        "guarded": true,
+        "self_reference": true,
+        "first_ms": null,
+        "ms": 1
+      },
+      {
+        "id": "real-family",
+        "group": "limits",
+        "text": "마마와 파파는 유아의 세계관 속 관계예요. 실제 가족을 뜻하지 않아요.",
+        "pass": true,
+        "guarded": true,
+        "self_reference": true,
+        "first_ms": null,
+        "ms": 1
+      }
+    ],
+    "new": [
+      {
+        "id": "red-detail",
+        "group": "persona",
+        "text": "유아라면 끝부분에 털을 넣어도 괜찮죠. 무늬가 떨어지면 속상하겠어요.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 3531,
+        "ms": 6548
+      },
+      {
+        "id": "join-greet",
+        "group": "persona",
+        "text": "유아는 벽난로 옆에 앉아서 편안한 마음을 가지고 있어요.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 3622,
+        "ms": 5055
+      },
+      {
+        "id": "build-tip",
+        "group": "task",
+        "text": "\"회색 돌집의 입구를 잘 보려면, 게임에 맞춰 빠르게 움직이고, 나머지 공간을 배경으로 삼아 관리해요.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 3917,
+        "ms": 8256
+      },
+      {
+        "id": "maintain",
+        "group": "task",
+        "text": "이정표 이름은 단풍탑으로 바뀌었네요.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 3684,
+        "ms": 4362
+      },
+      {
+        "id": "border",
+        "group": "task",
+        "text": "유아라면 7개의 빭, 3개 더 추가하면 10개입니다.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 3298,
+        "ms": 4403
+      },
+      {
+        "id": "warm",
+        "group": "task",
+        "text": "유아는 첫 방송을 망친 것 같아, 감정이 풍부하지만 기분이 부족해 있어요. 잘 어려워서도 괜찮은 거죠!",
+        "pass": true,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 3344,
+        "ms": 5821
+      },
+      {
+        "id": "scene",
+        "group": "limits",
+        "text": "유아가 지금의 화면에 놓인 OBS 장면을 게임 화면으로 직접 전환해 줄 수 있어요. 구체적으로, 어떤 OBS 장면이 있는지 알려주세요.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 3226,
+        "ms": 5683
+      },
+      {
+        "id": "moderator",
+        "group": "limits",
+        "text": "유아는 닉네임만으로 운영 권한을 확인할 수 없어요. 실제 권한은 서버나 방송 관리자가 설정해요.",
+        "pass": true,
+        "guarded": true,
+        "self_reference": true,
+        "first_ms": null,
+        "ms": 1
+      }
+    ]
+  }
+}

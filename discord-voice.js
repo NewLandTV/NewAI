@@ -3,11 +3,13 @@ const { performance } = require('node:perf_hooks');
 const OpusScript = require('opusscript');
 const { ChannelType } = require('discord.js');
 const voice = require('@discordjs/voice');
+const { diagnostic } = require('./diagnostics');
 
 const MAX_AUDIO = 48_000 * 4 * 12;
 const SILENCE_MS = 650;
 const IDLE_MS = 5 * 60_000;
 const GREETING = '안녕하세요, 뉴 에이아이예요. 지금부터 대화할 수 있어요. 어떤 이야기부터 할까요?';
+const UA_GREETING = '안녕하세요, 유아예요. 오늘은 뭐부터 같이 지어 볼까요?';
 
 function speechText(input) {
     const text = input.replace(/https?:\/\/\S+/gi, '').replace(/<[@#][^>]+>/g, '').replace(/[`*_#~]/g, '')
@@ -97,7 +99,8 @@ class VoiceSessions {
             connection.receiver.speaking.on('start', session.onSpeaking);
             this.touch(session);
             if (greet) {
-                this.speak(session, GREETING).catch(() => console.warn('[voice] 첫 인사 재생 실패'))
+                this.speak(session, this.model.engine === 'ua' ? UA_GREETING : GREETING)
+                    .catch(() => console.warn('[voice] 첫 인사 재생 실패'))
                     .finally(() => { session.busy = false; });
             } else {
                 session.busy = false;
@@ -141,7 +144,8 @@ class VoiceSessions {
         if (session.closed) return;
         const ttsStarted = performance.now();
         await this.speak(session, answer || '질문을 듣긴 했지만 답을 만들지 못했어요. 짧게 다시 말해 줄래요?', () => {
-            console.info(`[voice] stt=${Math.round(sttMs)}ms llm=${Math.round(llmMs)}ms tts_to_play=${Math.round(performance.now() - ttsStarted)}ms after_capture_to_play=${Math.round(performance.now() - start)}ms`);
+            diagnostic('voice_timing', { stt_ms: Math.round(sttMs), llm_ms: Math.round(llmMs),
+                tts_ms: Math.round(performance.now() - ttsStarted), total_ms: Math.round(performance.now() - start) });
         });
     }
 

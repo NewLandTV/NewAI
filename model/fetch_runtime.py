@@ -16,6 +16,12 @@ PACKS = {
     'context': ('unsloth/Qwen3-1.7B-GGUF', 'd7f544eead698dbd1f15126ef60b45a1e1933222', {
         'README.md': '', 'Qwen3-1.7B-Q4_K_M.gguf': 'b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897',
     }),
+    'ua-fast': ('unsloth/Qwen3-0.6B-GGUF', '50968a4468ef4233ed78cd7c3de230dd1d61a56b', {
+        'Qwen3-0.6B-Q4_K_M.gguf': 'ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a',
+    }),
+    'ua-balanced': ('unsloth/Qwen3-0.6B-GGUF', '50968a4468ef4233ed78cd7c3de230dd1d61a56b', {
+        'Qwen3-0.6B-Q8_0.gguf': 'e150ed544dfe6016930c026a93913a5e3184181ebfe6ab2223ae01dd0491784c',
+    }),
     'qwen': ('Qwen/Qwen2.5-0.5B-Instruct', '7ae557604adf67be50417f59c2c2f167def9a775', {
         'LICENSE': '', 'config.json': '', 'generation_config.json': '', 'tokenizer.json': '',
         'tokenizer_config.json': '', 'merges.txt': '', 'vocab.json': '',
@@ -35,6 +41,7 @@ PACKS = {
 UPSTREAM_LICENSES = {
     'context': 'https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/90862c4b9d2787eaed51d12237eafdfe7c5f6077/LICENSE',
     'whisper': 'https://raw.githubusercontent.com/openai/whisper/86098128c0b4f24f0e2aa2994de830614b474227/LICENSE',
+    **dict.fromkeys(('ua-fast', 'ua-balanced'), 'https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/23749fefcc72300e3a2ad315e1317431b06b590a/LICENSE'),
 }
 
 

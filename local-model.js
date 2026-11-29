@@ -1,19 +1,24 @@
 const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const path = require('node:path');
+const { diagnostic } = require('./diagnostics');
+
+const runtimeEnv = /^(PATH|SYSTEMROOT|WINDIR|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|TMP|TEMP|LANG|LC_ALL|LD_LIBRARY_PATH|DYLD_LIBRARY_PATH|NEWAI_MODEL_ROOT|NEWAI_GGUF|NEWAI_THREADS|NEWAI_GPU|NEWAI_UA_PRESET|HF_HOME|HF_HUB_OFFLINE|TRANSFORMERS_OFFLINE|CUDA_VISIBLE_DEVICES|OMP_NUM_THREADS)$/i;
 
 class ModelProcess {
     constructor(script, args, { python = process.env.NEWAI_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
         startupTimeout = 30_000, executable = python } = {}) {
-        const { DISCORD_BOT_TOKEN: _token, ...modelEnv } = process.env;
+        const modelEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => runtimeEnv.test(key)));
         this.child = spawn(executable, [path.join(__dirname, 'model', script), ...args],
-            { env: modelEnv, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
+            { env: modelEnv, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
         this.ready = this.waitFor('ready', startupTimeout);
         this.lines = createInterface({ input: this.child.stdout });
         this.lines.on('line', (line) => {
             try {
                 const message = JSON.parse(line);
                 if (!this.pending || message.type !== this.pending.type) throw new Error('예상하지 못한 모델 응답이에요.');
+                if (message.type === 'answer') diagnostic('answer', { ms: message.generation_ms, first_ms: message.first_ms });
+                if (message.type === 'warmed') diagnostic('voice_warm', { ms: message.ms });
                 const error = message.error === 'generation_timed_out'
                     ? Object.assign(new Error('로컬 생성 시간이 초과됐어요.'), { code: 'TIMEOUT' })
                     : message.error ? new Error('로컬 추론에 실패했어요.') : null;
@@ -65,11 +70,12 @@ class ModelProcess {
 class LocalModel extends ModelProcess {
     constructor({ python, engine = process.env.NEWAI_ENGINE || 'daily',
         checkpoint = process.env.NEWAI_CHECKPOINT || 'checkpoints/daily-final/model.json' } = {}) {
-        if (!['daily', 'context', 'research'].includes(engine)) {
-            throw new Error('NEWAI_ENGINE은 daily, context, research 중 하나로 지정해 주세요.');
+        if (!['daily', 'context', 'research', 'ua'].includes(engine)) {
+            throw new Error('NEWAI_ENGINE은 daily, context, research, ua 중 하나로 지정해 주세요.');
         }
-        if (engine === 'context') {
-            super('gguf-context.mjs', ['serve'], { executable: process.execPath, startupTimeout: 120_000 });
+        if (engine === 'context' || engine === 'ua') {
+            super('gguf-context.mjs', [engine === 'ua' ? 'serve-ua' : 'serve'],
+                { executable: process.execPath, startupTimeout: 120_000 });
         } else if (engine === 'research') {
             const args = ['serve'];
             for (const [setting, option] of [['NEWAI_CONTEXT_BASE', '--base'], ['NEWAI_ADAPTER', '--adapter'],
@@ -85,7 +91,7 @@ class LocalModel extends ModelProcess {
     }
 
     ask(prompt, { history = [], voice = false } = {}) {
-        const timeout = this.engine === 'context' ? (voice ? 55_000 : 130_000) :
+        const timeout = ['context', 'ua'].includes(this.engine) ? (voice ? 55_000 : 130_000) :
             this.engine === 'research' ? 60_000 : 30_000;
         return this.request({ prompt, history, voice }, 'answer', timeout);
     }
@@ -95,6 +101,8 @@ class LocalSpeech extends ModelProcess {
     constructor({ python } = {}) { super('speech_runtime.py', [], { python, startupTimeout: 90_000 }); }
 
     transcript(pcm) { return this.request({ operation: 'stt', pcm: pcm.toString('base64') }, 'speech'); }
+
+    warm() { return this.request({ operation: 'warm' }, 'warmed', 75_000); }
 
     async synth(text) {
         const pcm = await this.request({ operation: 'tts', text }, 'speech', 75_000);

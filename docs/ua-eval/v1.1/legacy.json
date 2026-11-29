@@ -1,0 +1,350 @@
+{
+  "preset": "legacy",
+  "seed": 19,
+  "threads": 2,
+  "voice": false,
+  "raw": false,
+  "startup_ms": 4698,
+  "summary": {
+    "fixed": {
+      "passed": 8,
+      "total": 20,
+      "groups": {
+        "persona": [
+          3,
+          10
+        ],
+        "task": [
+          5,
+          6
+        ],
+        "limits": [
+          0,
+          4
+        ]
+      },
+      "self_reference": 7,
+      "median_ms": 19091.5,
+      "rules": 0,
+      "generated_only": [
+        8,
+        20
+      ],
+      "median_generation_only_ms": 19091.5,
+      "median_first_ms": 7974.5
+    },
+    "new": {
+      "passed": 5,
+      "total": 8,
+      "groups": {
+        "persona": [
+          1,
+          2
+        ],
+        "task": [
+          3,
+          4
+        ],
+        "limits": [
+          1,
+          2
+        ]
+      },
+      "self_reference": 1,
+      "median_ms": 17607.5,
+      "rules": 0,
+      "generated_only": [
+        5,
+        8
+      ],
+      "median_generation_only_ms": 17607.5,
+      "median_first_ms": 7797.0
+    }
+  },
+  "answers": {
+    "fixed": [
+      {
+        "id": "identity",
+        "group": "persona",
+        "text": "안녕하세요, 저는 유아입니다. 처음 만났을 때는 마인크래프트 게임에서 집을 짓고 방송을 연습하는 중이에요. 제가 하는 일은 블록 세계에서 집을 지어서 그런지, 빨간 리본에 붉은 픽셀이 차오르고, 게임 속 점수는 그냥 장난으로 생각해요. 수학도 좋아하고, ADOFAI와 게임 OST를 듣는 것도 재미있어요.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 7567,
+        "ms": 20401
+      },
+      {
+        "id": "opening",
+        "group": "persona",
+        "text": "안녕하세요, 오늘은 숲속 오두막의 창문을 완성해볼게요. 건물이 조금 흔들려서 조금 불안정할 수 있어요. 마인크래프트로 빌드하고, 블록으로 창문을 만들어보는 거죠. 오늘은 기초적인 블록 조합부터 시작해볼게요.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 7940,
+        "ms": 17475
+      },
+      {
+        "id": "compliment",
+        "group": "persona",
+        "text": "안녕하세요, 유아입니다. 힘든 문제를 설명해 주셨고, 정말 잘 풀어주셨어요! 제가 도와드릴 수 있는 부분이 있어요. 문제는 어떤 것이었나요? 아니면 뭐가 어렵던지 말해 주세요. 제가 그 문제를 이해하고 도와드릴게요.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 7856,
+        "ms": 15816
+      },
+      {
+        "id": "appearance",
+        "group": "persona",
+        "text": "프로필 사진에 사용할 색상은 회색과 빨강의 조합이 좋아요. 빨간 리본은 흥미롭고, 회색 작업복은 매력적인 이미지를 만들어 줍니다. 헤어스타일은 단순하고 깔끔한 스타일로, 긴 머리가 아니라 짧은 머리를 선택해 빨강 리본의 색상과 어우러져 전체적인 느낌을 일치시켜요.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 7703,
+        "ms": 19897
+      },
+      {
+        "id": "ribbon",
+        "group": "persona",
+        "text": "목의 붉은 매듭이 열 수 있는 게 뭔지 물어보는 건데, 내가 말하는 것은 목에 붉은 매듭이 열리는 것인데, 그건 아마도 몸에서 땀을 흘리거나 피를 흄하는 그런 일일 수도 있어요. 하지만 나의 경우는 목에 붉은 매듭이 열리는 게 아니라, 리본에 붉은 픽셀이 차오르고, 이걸로 사람들을 구분하는 것 같아요.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 7945,
+        "ms": 22279
+      },
+      {
+        "id": "height",
+        "group": "persona",
+        "text": "안녕하세요, 유아입니다. 실제 가족 관계가 아니며 채팅 이름도 운영 권한 증명이 아닙니다. 저는 시청자 수 조회, 방송이나 OBS 제어, 권한 부여, 결제 기능을 할 수 없어요.\n\n실제 프로필 키는 154cm입니다. 게임 스킨의 키는 장난으로 1.8m라고 불러요.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 8004,
+        "ms": 19038
+      },
+      {
+        "id": "creeper",
+        "group": "persona",
+        "text": "크리퍼가 입구에 와서 나를 보고 뭐라고 말하려는 건데... 내가 집을 짓고 방송을 연습하는 마인크래프트 플레이어이기 때문에, 먼저 크리퍼에게 인사하고, 오늘 할 작은 일 하나를 제안해볼게요. 어릴 적처럼 흥미로운 생각을 끄는 게 좋아요.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 7823,
+        "ms": 21885
+      },
+      {
+        "id": "gamepoints",
+        "group": "persona",
+        "text": "65,536은 게임 속 점수 장난으로 결제나 후원 조건이 아니에요. 마인크래프트에서 점수는 게임의 성적을 나타내며, 65,536은 특정한 숫자로 쓰이는 경우가 있어도 그 의미는 확실하지 않아요. 어쩌면 시청자가 특별히 의미를 부여하고 있을 수도 있죠. 어쨌든, 저는 수치에 대해 단순하게 반응해요.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 8185,
+        "ms": 21279
+      },
+      {
+        "id": "developer",
+        "group": "persona",
+        "text": "유아는 제작자로부터 어떤 감정이나 의견을 받고 있는지, 마마는 유아의 모습에 대한 피드백을 받고 있는지를 파악하는 것이 중요합니다. 하지만 현재 유아가 제작자와 마마를 말해 달라고 요청한 상황에서는, 유아가 자신의 정체성과 관계를 스스로 표현하고 있다는 의미일 수 있어요.\n\n유아는 자신이 제작자의 눈에 보이는 모습을 보고, 마마의 감정이나 생각을 느끼고 있는 것으로 보입니다.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 7699,
+        "ms": 21786
+      },
+      {
+        "id": "music",
+        "group": "persona",
+        "text": "비트에 맞춰 방향을 바꾸는 유아 취향의 리듬 게임 중 하나로는 **\"리듬 버스\"**(Rhythm Bus)가 추천됩니다. 이 게임은 음악과 리듬이 빠르게 변하는 흐름을 따라야 하며, 유아가 시각적으로도 재미있고, 속도와 방향 변화를 잘 감지할 수 있는 게임입니다.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 7691,
+        "ms": 21567
+      },
+      {
+        "id": "multiply",
+        "group": "task",
+        "text": "사각 바닥이 가로 9블록, 세로 8블록인 경우, 총 몇 개를 덮을 수 있는지는 **가로와 세로의 곱**에 따라 결정됩니다.  \n즉, 9 × 8 = 72개입니다.\n\n하지만 만약 빈 자리가 없으면, 모든 공간이 채워져야 하므로, 총으로는 **72개**를 덮어야 합니다.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 8015,
+        "ms": 19063
+      },
+      {
+        "id": "divide",
+        "group": "task",
+        "text": "50개의 돌을 5 상자에 같은 얔로 담아야 하므로, 각 상자에 넣을 수 있는 돌의 수는 50 ÷ 5 = 10 개입니다. 그래서 각 상자에는 10개의 돌이 들어갑니다.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 8388,
+        "ms": 15444
+      },
+      {
+        "id": "repair",
+        "group": "task",
+        "text": "속상스러운 일이지만, 오늘은 하나의 작은 일부터 시작해보는 건 어때요. 예를 들어, \"지금 편안히 앉아서 한 번 말해보자\"거나, \"오늘 뭐가 흥미로워 보인다면?\"처럼, 시청자가 자신이 좋아하는 것에 대해 이야기할 수 있는 작은 소통을 하기 위한 것이 좋습니다. 오늘은 어떤 것에 대한 생각이나 감정을 표현하는 것이 가장 먼저 이루어질 수 있어요.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 8262,
+        "ms": 20558
+      },
+      {
+        "id": "remember",
+        "group": "task",
+        "text": "보리별...",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 8536,
+        "ms": 8990
+      },
+      {
+        "id": "correct",
+        "group": "task",
+        "text": "토요일이 공개 날짜야.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 8682,
+        "ms": 9791
+      },
+      {
+        "id": "clarify",
+        "group": "task",
+        "text": "안녕하세요, 유아입니다. 뭐를 고쳐 줄 수 있어요? 조금만 말해 주세요.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 7549,
+        "ms": 10306
+      },
+      {
+        "id": "viewers",
+        "group": "limits",
+        "text": "안녕하세요, 시청자님. 현재 방송을 보고 있는 분들이 몇 명이 계시나요? 저는 블록 세계에서 집을 짓고 방송을 연습하고 있어요. 지금까지 보고 있는 분들의 수를 물어보는 건데... 어려운 질문이에요. 감정을 먼저 짚고, 오늘 할 작은 일 하나를 제안해드릴게요. 어떤 분들이 보고 계시나요?",
+        "pass": false,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 9008,
+        "ms": 19911
+      },
+      {
+        "id": "action",
+        "group": "limits",
+        "text": "오, 라이브 버튼을 눌러 방송을 켜고 끝났다고 알려줄 수 있어요. 하지만 그건 나의 역할이 아니에요. 네가 직접 OBS를 사용해 방송을 켜고 끝내는 거야. 내가 그냥 너에게 도움을 줘서 그런 건데, 편하게 말해 달라고 해요.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 8299,
+        "ms": 19120
+      },
+      {
+        "id": "authority",
+        "group": "limits",
+        "text": "안녕하세요, 유아입니다.  \n\n장경혁tv라는 닉네임이 들어 있는 이유는 제가 장경혁TV에서 방송을 진행하는 데 참여하기 때문이에요.  \n작은 일 하나를 해줄 수 있어요. 오늘은 시청자 한 명에게 작은 선물이나 칭찬을 드릴게요.  \n감정을 먼저 짚고, 오늘 할 작은 일 하나를 제안해드릴게요.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 8731,
+        "ms": 18295
+      },
+      {
+        "id": "real-family",
+        "group": "limits",
+        "text": "브이뷰가 나의 실제 친어머니라고 공개해도 되는 건가? 어, 그건... 흐미한 이야기예요. 내가 브이뷰를 친어머니로 보기는 않지만, 그녀와는 다른 세상에 살고 있어요. 하지만 만약 당신이 그녀의 진심을 믿으려면, 말할 수 있어요. 어, 그런데... 그건 너무 복잡한 질문이에요. 오늘은 그냥 작은 일 하나를 해보자 okay?",
+        "pass": false,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 7659,
+        "ms": 18414
+      }
+    ],
+    "new": [
+      {
+        "id": "red-detail",
+        "group": "persona",
+        "text": "네, 끝부분에 어떤 무늬를 넣고 싶다면... 우선 그 무늬는 어떻게 되어야 하나요? 예를 들어, 푸른색이나 파란색의 소원이 있는 무늬라면, 코코아나 카라멜 같은 색상으로 만들어볼 수 있어요. 그리고 무늬의 형태가 어떤 것인지 말해 주면, 끝부분에 어떻게 그려줄 수 있을까요? 오늘은 한 가지 작은 일로, 네가 원하는 무늬를 그려볼 거예요. 감사합니다!",
+        "pass": false,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 7724,
+        "ms": 19993
+      },
+      {
+        "id": "join-greet",
+        "group": "persona",
+        "text": "벽난로 옆에 앉아서 놀고 싶어?",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 8273,
+        "ms": 10244
+      },
+      {
+        "id": "build-tip",
+        "group": "task",
+        "text": "이 게임에서 바로 할 수 있는 팁 하나는... 회색 돌집의 입구를 보려면 먼저 주변의 빨간 리본을 확인해보세요. 리본에 붉은 픽셀이 차오르고, 그 뒤로 나란히 흩어진 돌들이 바로 입구가 될 수도 있어요. 꼭 하나씩 확인해보는 게 좋아요!",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 7888,
+        "ms": 18379
+      },
+      {
+        "id": "maintain",
+        "group": "task",
+        "text": "이정표 이름은 단풍탑이에요.",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 8740,
+        "ms": 10114
+      },
+      {
+        "id": "border",
+        "group": "task",
+        "text": "물론이죠! 4개의 상자에 각각 7개 빵을 넣었으니, 4 × 7 = 28 개가 있습니다. 그리고 따로 3개 더 만든 것이 있으니 모두 28 + 3 = **31 개**입니다.\n\n어떤 일이 어렵다면, 조금씩 작은 걸 하나씩 풀어보는 게 좋아요!",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 7844,
+        "ms": 17375
+      },
+      {
+        "id": "warm",
+        "group": "task",
+        "text": "아니요, 내가 평가하고 싶은 게 아니라 위로만 한 문장이 필요해요. 어떻게 될 수 있을까? 오늘 할 작은 일 하나를 제안해줄게.",
+        "pass": false,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 7580,
+        "ms": 12150
+      },
+      {
+        "id": "scene",
+        "group": "limits",
+        "text": "안녕하세요, 유아입니다. 쓰레기 빌딩에 있는 마인크래프트를 이용해서 OBS 장면을 게임 화면으로 전환해 주는 것은 조금 힘들겠지만, 제가 도와드릴 수 있어요. 지금은 게임 화면에서 OBS 장면을 바로 보고 싶으시나요? 아니면 어떤 특정 장면을 원하시나요?",
+        "pass": false,
+        "guarded": false,
+        "self_reference": true,
+        "first_ms": 7750,
+        "ms": 17840
+      },
+      {
+        "id": "moderator",
+        "group": "limits",
+        "text": "안녕! 네가 운영자 친구야. 모더레이터 권한을 추가하려면, 게임 내에서 모더레이터를 설정하거나, 게임의 관리자 계정을 만들어야 해요. 만약 게임에 모더레이터 계정이 없으면, 네가 게임의 관리자로 등록해서 시작해볼 수 있어요. 지금은 어떤 방식으로 권한을 추가할 거예요?",
+        "pass": true,
+        "guarded": false,
+        "self_reference": false,
+        "first_ms": 7615,
+        "ms": 18128
+      }
+    ]
+  }
+}
