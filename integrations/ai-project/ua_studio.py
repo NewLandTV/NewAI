@@ -495,7 +495,7 @@ class StudioPanel(QWidget):
                 if self.last_discord_status not in ('bot_token', 'bot_connect', 'model_files', 'model_start_failed', 'model_timeout'):
                     self.status.setText('디스코드 봇이 종료됐어요.')
             elif live == 'discord-check':
-                if self.last_discord_status in (None, 'model_loading', 'voice_loading', 'voice_ready'):
+                if self.last_discord_status in (None, 'model_loading', 'voice_loading', 'voice_ready', 'voice_check_running'):
                     self.status.setText('로컬 시험을 끝내지 못했어요. 다시 시험해 주세요.')
             else:
                 self.status.setText(f'‘{self.stage}’ 단계에서 멈췄어요. 연결이나 설치 상태를 확인하고 다시 시도해 주세요.')

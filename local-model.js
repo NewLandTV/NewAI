@@ -13,9 +13,17 @@ const wireErrors = {
     speech_tools: ['VOICE_TOOLS', '로컬 음성 도구를 불러오지 못했어요.'],
     speech_load: ['VOICE_WARM', '로컬 음성 모델을 열지 못했어요.'],
     speech_warm: ['VOICE_WARM', '로컬 음성 모델을 준비하지 못했어요.'],
+    speech_stt_audio: ['VOICE_STT_AUDIO', '음성 인식에 전달된 형식이 맞지 않아요.'],
     speech_stt: ['VOICE_STT', '로컬 음성 인식에 실패했어요.'],
     speech_tts: ['VOICE_TTS', '로컬 음성 합성에 실패했어요.'],
 };
+
+function recognitionFailure(error) {
+    if (error.code === 'VOICE_STT_AUDIO') return 'voice_stt_audio';
+    if (error.code === 'TIMEOUT') return 'voice_stt_timeout';
+    if (error.code === 'RUNTIME_EXIT') return 'voice_stt_interrupted';
+    return 'voice_stt_failed';
+}
 
 class ModelProcess {
     constructor(script, args, { python = process.env.NEWAI_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
@@ -122,4 +130,4 @@ class LocalSpeech extends ModelProcess {
     }
 }
 
-module.exports = { LocalModel, LocalSpeech };
+module.exports = { LocalModel, LocalSpeech, recognitionFailure };

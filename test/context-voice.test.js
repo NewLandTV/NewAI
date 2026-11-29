@@ -7,7 +7,7 @@ const { createAudioResource, StreamType } = require('@discordjs/voice');
 const { Conversations } = require('../conversation');
 const { LocalModel, LocalSpeech } = require('../local-model');
 const { VoiceSessions, captureOpus, canRecord, speechText } = require('../discord-voice');
-const { voiceRuntime } = require('../index');
+const { localVoiceCheck, voiceRuntime } = require('../index');
 
 function voiceFixture({ ready = false, available = true } = {}) {
     const events = [], cleared = [], channel = { id: 'voice', type: 2, viewable: true, joinable: true, speakable: true };
@@ -66,6 +66,27 @@ test('voice warming and its failure do not require a logged-in text bot', async 
     assert.equal(runtime.current().status, 'voice_files');
     assert.deepEqual(events, ['voice_loading', 'voice_files']);
     assert.equal(closed, true);
+});
+
+test('the local voice check distinguishes synthesis, recognition input, no transcript, timeout and success', async () => {
+    const sample = Buffer.alloc(4);
+    const fail = code => async () => { throw Object.assign(new Error('private exception details'), { code }); };
+    for (const [pcm, transcript, status] of [
+        [Buffer.alloc(0), fail('VOICE_STT'), 'voice_tts_failed'],
+        [sample, fail('VOICE_STT_AUDIO'), 'voice_stt_audio'],
+        [sample, fail('TIMEOUT'), 'voice_stt_timeout'],
+        [sample, fail('RUNTIME_EXIT'), 'voice_stt_interrupted'],
+        [sample, fail('VOICE_STT'), 'voice_stt_failed'],
+        [sample, async () => '', 'voice_check_empty'],
+        [sample, async () => '안녕하세요.', 'voice_checked'],
+    ]) {
+        const events = [];
+        const ok = await localVoiceCheck(code => events.push(code), () => ({
+            warm: async () => {}, synth: async () => pcm, transcript, close: () => events.push('closed'),
+        }));
+        assert.equal(ok, status === 'voice_checked');
+        assert.deepEqual(events, ['voice_loading', 'voice_check_running', status, 'closed']);
+    }
 });
 
 test('voice prerequisites are distinguished before joining', async () => {
@@ -128,6 +149,8 @@ test('recognition, synthesis, and player failures are not reported as a ready vo
         await sessions.join(message);
         speech.transcript = async () => { throw new Error('test recognizer error'); };
         await sessions.reply(sessions.session, Buffer.alloc(8));
+        speech.transcript = async () => { throw Object.assign(new Error('test recognizer timeout'), { code: 'TIMEOUT' }); };
+        await sessions.reply(sessions.session, Buffer.alloc(8));
         speech.synth = async () => { throw new Error('test synthesizer error'); };
         await sessions.speak(sessions.session, '안녕하세요.');
         speech.synth = async () => Buffer.alloc(8);
@@ -142,6 +165,7 @@ test('recognition, synthesis, and player failures are not reported as a ready vo
         };
         await sessions.speak(sessions.session, '안녕하세요.');
         assert.ok(events.includes('voice_stt_failed'));
+        assert.ok(events.includes('voice_stt_timeout'));
         assert.ok(events.includes('voice_tts_failed'));
         assert.ok(events.includes('voice_play_failed'));
         assert.ok(!events.includes('voice_listening'));

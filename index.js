@@ -1,5 +1,5 @@
 const { Client, Events, GatewayIntentBits } = require('discord.js');
-const { LocalModel, LocalSpeech } = require('./local-model');
+const { LocalModel, LocalSpeech, recognitionFailure } = require('./local-model');
 const { Conversations } = require('./conversation');
 const { diagnostic } = require('./diagnostics');
 const messages = require('./discord-status.json');
@@ -65,19 +65,25 @@ async function localCheck(kind) {
             return false;
         } finally { model.close(); }
     }
-    const runtime = voiceRuntime(report);
+    return localVoiceCheck(report);
+}
+
+async function localVoiceCheck(notice, load) {
+    const runtime = voiceRuntime(code => notice(code === 'voice_ready' ? 'voice_check_running' : code), load);
     try {
         try { require('./discord-voice').checkVoiceTools(); }
-        catch { report('voice_tools'); return false; }
+        catch { notice('voice_tools'); return false; }
         const speech = await runtime.prepare();
         if (!speech) return false;
         let sample;
-        try { sample = await speech.synth('안녕하세요. 오늘도 반가워요.'); }
-        catch { report('voice_tts_failed'); return false; }
         try {
-            if (!sample.length || !(await speech.transcript(sample))) { report('voice_stt_empty'); return false; }
-        } catch { report('voice_stt_failed'); return false; }
-        report('voice_checked');
+            sample = await speech.synth('안녕하세요. 오늘도 반가워요.');
+            if (!sample.length) throw new Error('empty synthesis');
+        } catch { notice('voice_tts_failed'); return false; }
+        try {
+            if (!(await speech.transcript(sample))) { notice('voice_check_empty'); return false; }
+        } catch (error) { notice(recognitionFailure(error)); return false; }
+        notice('voice_checked');
         return true;
     } finally { runtime.close(); }
 }
@@ -173,4 +179,4 @@ if (require.main === module) {
         .catch(() => { report('bot_connect'); process.exitCode = 1; });
 }
 
-module.exports = { voiceRuntime, modelFailure };
+module.exports = { voiceRuntime, modelFailure, localVoiceCheck };

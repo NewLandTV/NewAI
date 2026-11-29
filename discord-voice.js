@@ -4,6 +4,7 @@ const OpusScript = require('opusscript');
 const { ChannelType } = require('discord.js');
 const voice = require('@discordjs/voice');
 const { diagnostic } = require('./diagnostics');
+const { recognitionFailure } = require('./local-model');
 const status = require('./discord-status.json');
 
 const MAX_AUDIO = 48_000 * 4 * 12;
@@ -200,8 +201,8 @@ class VoiceSessions {
         let transcript;
         try {
             transcript = await session.speech.transcript(pcm);
-        } catch {
-            if (!session.closed) this.report('voice_stt_failed');
+        } catch (error) {
+            if (!session.closed) this.report(recognitionFailure(error));
             return;
         }
         const sttMs = performance.now() - start;

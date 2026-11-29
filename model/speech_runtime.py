@@ -3,21 +3,27 @@
 import argparse
 import base64
 import importlib.util
-import io
 import json
 from pathlib import Path
 import re
 import sys
 from time import perf_counter
-import wave
 
 from fetch_runtime import PACKS, ROOT, checksum
 
 
-MAX_INPUT = 48_000 * 2 * 2 * 12
+PCM_RATE = 48_000
+WHISPER_RATE = 16_000
+PCM_FRAME_BYTES = 4  # Interleaved stereo, signed 16-bit little-endian.
+MAX_INPUT = PCM_RATE * PCM_FRAME_BYTES * 12
+MIN_INPUT = PCM_RATE * PCM_FRAME_BYTES * 28 // 100
 
 
 class SpeechAssetsError(ValueError):
+    pass
+
+
+class SpeechInputError(ValueError):
     pass
 
 
@@ -57,13 +63,21 @@ class Speech:
     def transcript(self, pcm):
         if self.asr is None:
             raise ValueError('STT is disabled')
-        if len(pcm) > MAX_INPUT or len(pcm) % 4 or len(pcm) < 48_000 * 4 * .28:
+        if len(pcm) > MAX_INPUT or len(pcm) % PCM_FRAME_BYTES:
+            raise SpeechInputError('invalid PCM length')
+        if len(pcm) < MIN_INPUT:
             return ''
-        audio = io.BytesIO()
-        with wave.open(audio, 'wb') as wav:
-            wav.setparams((2, 2, 48_000, 0, 'NONE', 'not compressed'))
-            wav.writeframes(pcm)
-        audio.seek(0)
+        # Both callers already supply PCM. Pass waveform samples, not a WAV container,
+        # so faster-whisper does not call the PyAV file decoder.
+        np = self.np
+        mono = np.frombuffer(pcm, dtype='<i2').reshape(-1, 2).mean(axis=1, dtype=np.float32) / 32768
+        step = PCM_RATE // WHISPER_RATE
+        # Low-pass before reducing the sample rate to avoid aliasing above 8 kHz.
+        taps = np.arange(-48, 49)
+        cutoff = .9 / step
+        kernel = np.sinc(cutoff * taps) * np.hamming(taps.size)
+        filtered = np.convolve(mono, (kernel / kernel.sum()).astype(np.float32), mode='same')
+        audio = np.clip(filtered[::step], -1.0, 1.0)
         segments, _ = self.asr.transcribe(audio, language='ko', task='transcribe', beam_size=1,
                                            condition_on_previous_text=False, vad_filter=True,
                                            vad_parameters={'min_silence_duration_ms': 350})
@@ -104,8 +118,15 @@ def serve(model):
         try:
             request = json.loads(line)
             operation = request.get('operation')
-            if operation == 'stt' and len(request['pcm']) <= MAX_INPUT * 4 // 3 + 4:
-                text = model.transcript(base64.b64decode(request['pcm'], validate=True))
+            if operation == 'stt':
+                encoded = request.get('pcm')
+                if not isinstance(encoded, str) or len(encoded) > MAX_INPUT * 4 // 3 + 4:
+                    raise SpeechInputError('invalid PCM payload')
+                try:
+                    pcm = base64.b64decode(encoded, validate=True)
+                except ValueError as error:
+                    raise SpeechInputError('invalid PCM encoding') from error
+                text = model.transcript(pcm)
                 show({'type': 'speech', 'text': text})
             elif operation == 'tts' and isinstance(request['text'], str) and 1 <= len(request['text']) <= 200:
                 pcm = model.synth(request['text'])
@@ -117,6 +138,8 @@ def serve(model):
                 show({'type': 'warmed', 'ms': round((perf_counter() - started) * 1000)})
             else:
                 raise ValueError('invalid speech request')
+        except SpeechInputError:
+            show({'type': 'speech', 'error': 'speech_stt_audio'})
         except Exception:
             # Do not log utterances, transcripts or exception text that may contain them.
             code = {'warm': 'speech_warm', 'stt': 'speech_stt', 'tts': 'speech_tts'}.get(operation, 'speech_unavailable')

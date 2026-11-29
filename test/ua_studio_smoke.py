@@ -48,6 +48,17 @@ def main():
                 assert command[-1] == '--check-voice'
                 assert env['NEWAI_STUDIO'] == '1' and 'DISCORD_BOT_TOKEN' not in env
 
+            for status, expected in (
+                    ('voice_stt_timeout', DISCORD_STATUS['voice_stt_timeout']),
+                    ('voice_check_running', '로컬 시험을 끝내지 못했어요. 다시 시험해 주세요.')):
+                child = f'print("NEWAI_STATUS {status}", flush=True); raise SystemExit(1)'
+                window.start('시험', [sys.executable, '-c', child], os.environ, live='discord-check')
+                assert wait_for(app, lambda: window.process is None)
+                assert window.status.text() == expected
+                if path and status == 'voice_stt_timeout':
+                    app.processEvents()
+                    assert window.grab().save(path + '-voice-timeout.png')
+
             status_lines = [f'NEWAI_STATUS {code}' for code in ('bot_ready', 'voice_loading', 'voice_files')]
             child = '\n'.join([*(f'print({line!r}, flush=True)' for line in status_lines), 'import time; time.sleep(10)'])
             window.start('시작', [sys.executable, '-c', child], os.environ, live='discord')

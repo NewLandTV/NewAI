@@ -26,6 +26,31 @@ jobs:
         run: python3 -m compileall -q model integrations
       - name: Check UA installation, broadcast gates, and mock VTube Studio motion
         run: python3 -m unittest discover -s test -p 'test_ua*.py'
+  windows-voice-runtime-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Install the same voice dependencies as the workbench
+        run: python -m pip install --only-binary=:all: -r model/requirements-voice.txt
+      - name: Check raw PCM conversion and recognition errors
+        run: python test/speech_pcm_test.py
+      - name: Fetch the pinned Canora and Whisper models
+        run: python model/fetch_runtime.py voice
+      - name: Run the real local Korean voice check with no bot or microphone
+        shell: pwsh
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:NEWAI_PYTHON = (Get-Command python).Source
+          $env:NEWAI_STUDIO = '1'
+          node index.js --check-voice
   dev-installer-smoke:
     runs-on: windows-latest
     timeout-minutes: 12

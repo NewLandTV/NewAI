@@ -77,3 +77,9 @@ Linux · Intel Xeon 2.60 GHz 논리 CPU 2개 · Python 3.11.2 · ffplay 5.1.9 ·
 - 로컬 Node 검사 16개(실제 모델의 **합성 → Opus → 인식 → 문맥 생성 → 재합성**)와 Python 오프라인 검사 40개를 통과했어요. 승인·자동 차단·재생 중단, 지연된 두 번째 자막, 타이밍 정보가 앞서지 않는지, VTube Studio 신호 수락·복구를 대체 연결로 확인했어요.
 - 작업대의 일반 창과 좁은 창, ZIP 무결성·SHA-256·Windows 실행 파일 줄바꿈, 추출한 작업대의 오프라인 시작을 확인했어요. [GitHub Windows 검사](https://github.com/NewLandTV/NewAI/actions/runs/46244884992)에서도 추출한 ZIP의 `NewAI.cmd --smoke`와 작업대 검사를 실행해 통과했어요. 개인 Windows PC의 첫 모델 다운로드, 음성 장치나 방송 연결을 보장하지 않아요.
 - 이 버전으로 실제 Discord 음성, OBS 송출, Live2D를 연결하지 않았어요. 이전 버전에서 확인한 연결 설정은 유지했으며 새 버전 실기기 결과는 [장비 점검표](install-v1.3-dev.md)대로 별도로 확인해 주세요.
+
+## 후속 수정 · 디스코드 로컬 음성 인식
+
+- 기존 코드는 Canora가 만든 PCM을 메모리의 WAV로 감싼 뒤 faster-whisper에 넘겼어요. Linux에서 Python 3.12 / PyAV 19.0.2로 실행하니 합성은 됐지만 음성 인식에서 `TypeError: open() got an unexpected keyword argument 'metadata_errors'`가 발생했어요. [PyAV 19 변경 기록](https://github.com/PyAV-Org/PyAV/blob/v19.0.2/CHANGELOG.rst#v1900)에 해당 인자와 Python 3.11 지원이 제거됐다고 나와요. Python 3.11 / PyAV 18.1.1에서는 기존 시험도 통과했으므로 사용자 PC의 원인이 같다고 단정할 수 없어요.
+- 이제 합성 음성과 디스코드에서 복원한 음성 모두 바로 16 kHz 단일 채널 배열로 바꿔 Whisper에 넣어요. 설치는 PyAV 18.1.1로 고정했고 방송 합성에는 손대지 않았어요. 수정 뒤 두 조합에서 로컬 시험과 합성 한국어 세 문장의 인식을 확인했고, PyAV 19.0.2로 합성 → Opus → 인식 → 문맥 답변 → 재합성도 통과했어요.
+- Windows 자동 검사에는 봇이나 마이크 없이 실제 Canora와 Whisper로 로컬 시험을 실행하는 항목을 추가했어요. 개인 PC의 마이크와 실제 채널 연결은 별도로 시험해 주세요.

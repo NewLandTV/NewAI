@@ -1,4 +1,6 @@
 faster-whisper==1.2.1
+# Keep the supported Python 3.11 Windows wheel; newer packages work with raw PCM but dropped 3.11.
+av==18.1.1
 ctranslate2==4.9.1
 numpy==2.2.6
 onnxruntime==1.23.2
