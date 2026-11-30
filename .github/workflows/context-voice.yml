@@ -82,22 +82,26 @@ jobs:
           if not %errorlevel%==7 exit /b 1
           exit /b 0
       - name: Launch the packaged installer in offline UI test mode
+        id: package
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
+          $version = 'v' + (Get-Content package.json -Raw | ConvertFrom-Json).version
           python scripts/package-dev.py "$env:RUNNER_TEMP\newai-package"
-          $zip = "$env:RUNNER_TEMP\newai-package\NewAI-v1.3.0-dev-windows.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = "$env:RUNNER_TEMP\newai-package\NewAI-$version-windows.zip"
           $checksum = ((Get-Content "$env:RUNNER_TEMP\newai-package\SHA256SUMS.txt") -split ' ')[0]
           if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $checksum) { throw 'Installer checksum mismatch' }
           Expand-Archive $zip "$env:RUNNER_TEMP\newai-extracted"
-          $extracted = "$env:RUNNER_TEMP\newai-extracted\NewAI-v1.3.0-dev"
+          $extracted = "$env:RUNNER_TEMP\newai-extracted\NewAI-$version"
           & "$extracted\NewAI.cmd" --smoke
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$extracted\.venv\Scripts\python.exe" "$extracted\test\ua_studio_smoke.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "artifact=newai-$version-windows" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         with:
-          name: newai-v1.3.0-dev-windows
+          name: ${{ steps.package.outputs.artifact }}
           path: ${{ runner.temp }}/newai-package/
           if-no-files-found: error

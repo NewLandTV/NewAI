@@ -41,12 +41,13 @@ IDLE_CHOICES = {'normal': {'label': '보통'}, 'soft': {'label': '잔잔하게'}
 AUTO_LINES = {f'[자동 출력] {text}': code for code, text in AUTO_MESSAGES.items()}
 MOTION_LINES = {f'[움직임] {text}': code for code, text in VTS_MESSAGES.items()}
 DISCORD_STATUS = json.loads((ROOT / 'discord-status.json').read_text(encoding='utf-8'))
+VERSION = json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version']
 
 
 class StudioPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('NewAI 작업대 · v1.3.0-dev')
+        self.setWindowTitle(f'NewAI 작업대 · v{VERSION}')
         self.setStyleSheet(STYLE)
         self.config = read_config()
         self.entries = {}
@@ -64,7 +65,7 @@ class StudioPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 18, 24, 18)
         layout.setSpacing(9)
-        layout.addWidget(self.label('NewAI v1.3.0-dev  /  사전 테스트판', 'ribbon'))
+        layout.addWidget(self.label(f'NewAI v{VERSION}  /  사전 테스트판', 'ribbon'))
         layout.addWidget(self.label('NewAI 작업대', 'title'))
         layout.addWidget(self.label('로컬 모델로 디스코드에서 대화하고, 필요할 때 방송 출력을 연결하세요.'))
         self.tabs = QTabWidget()
