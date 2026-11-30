@@ -1,0 +1,26 @@
+{
+  "providers": {
+    "ollama_local": {
+      "type": "ollama",
+      "url": "http://127.0.0.1:11434"
+    },
+    "compatible_local": {
+      "type": "openai-compatible",
+      "url": "http://127.0.0.1:1234/v1"
+    }
+  },
+  "ua_model": {"provider": "builtin", "id": "quality", "device": "cpu"},
+  "agents": [
+    {
+      "id": "6aa5aad1a071411ca9ac1ab98395a0ec",
+      "name": "방송 손님 (예시)",
+      "preset": "fast",
+      "instructions": "방송 아이디어를 한두 문장으로 추천해요.",
+      "voice": false,
+      "model": {"provider": "ollama_local", "id": "exaone3.5:2.4b"}
+    }
+  ],
+  "discord_agent": "ua",
+  "ai_agent": "6aa5aad1a071411ca9ac1ab98395a0ec",
+  "broadcast_agent": "ua"
+}

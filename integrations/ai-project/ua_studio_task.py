@@ -1,6 +1,7 @@
 """Run a bounded setup check in the selected local runtime. Secrets arrive by environment only."""
 import os
 import sys
+import json
 
 from newai_ua_bridge import NewAIUABridge
 from ua_obs import LocalOBS
@@ -9,6 +10,15 @@ from ua_vts import VTS
 
 
 def run(task):
+    if task == 'provider':
+        from workbench_client import Workbench
+        agent = sys.argv[2] if len(sys.argv) > 2 else 'ua'
+        client = Workbench(os.environ['NEWAI_SERVICE_TICKET'], 'preview', agent)
+        if len(sys.argv) > 3 and sys.argv[3] == '--list':
+            result = client.request('catalog')
+        else:
+            result = client.request('ready')
+        return json.dumps(result, ensure_ascii=False, indent=2)
     if task == 'preview':
         from workbench_client import Workbench
         prompt = sys.stdin.buffer.read(4096).decode('utf-8')

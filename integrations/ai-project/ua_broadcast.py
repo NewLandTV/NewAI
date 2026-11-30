@@ -6,10 +6,10 @@ import os
 import re
 import subprocess
 from time import monotonic, sleep, time
-import unicodedata
 
 from newai_ua_bridge import NewAIUABridge
 from ua_diagnostics import diagnostic
+from ua_director import run as director, clean as clean_reply
 from ua_moderation import permits
 from ua_obs import LocalOBS
 from ua_vts import Motion, STRENGTHS
@@ -37,12 +37,6 @@ def viewer_question(message):
         return ''
     text = message[4:].strip()
     return text[:300] if text and not text.startswith(('/', '!')) else ''
-
-
-def clean_reply(raw):
-    # Model output can echo chat. Never let terminal or bidi controls hide the draft or its prompt.
-    return ' '.join(''.join(char for char in raw if not unicodedata.category(char).startswith('C')
-                            or char in '\n\r\t').split())
 
 
 def emit(bridge, obs, answer, voice, motion):
@@ -145,11 +139,24 @@ def main():
     parser.add_argument('--voice', action='store_true', help='Play local synthetic voice via ffplay.')
     parser.add_argument('--vts', action='store_true', help='Animate the local VTube Studio model.')
     parser.add_argument('--auto', action='store_true', help='This live session only: publish replies passing the filter.')
+    parser.add_argument('--director', action='store_true', help='Enable the workbench director console.')
+    parser.add_argument('--mic-device', help='Optional local microphone device; records five seconds only on /mic.')
+    parser.add_argument('--idle-topic', action='append', default=[], help='Operator-written topic (repeat up to five times).')
+    parser.add_argument('--idle-seconds', type=int, default=45, help='Silence before an idle draft (15–600 seconds).')
+    parser.add_argument('--evaluation', help='New local .jsonl file; private synthetic rehearsal selections only.')
     args = parser.parse_args()
     if args.video_id and not re.fullmatch(r'[A-Za-z0-9_-]{11}', args.video_id):
         parser.error('YouTube 영상 ID 11글자를 입력하세요.')
     if args.auto and (not args.video_id or not (args.obs or args.voice)):
         parser.error('자동 출력에는 YouTube 영상 ID와 OBS 자막 또는 음성이 필요해요.')
+    if (len(args.idle_topic) > 5 or any(t != clean_reply(t) or not 1 <= len(t) <= 100 for t in args.idle_topic) or
+            not 15 <= args.idle_seconds <= 600):
+        parser.error('주제는 1~100자씩 최대 다섯 개, 무입력 대기는 15~600초로 지정해 주세요.')
+    if args.evaluation and (args.video_id or args.obs or args.voice or args.vts or args.mic_device):
+        parser.error('평가 내보내기는 채팅·마이크·방송 출력이 없는 가상 리허설에서만 가능해요.')
+    extended = bool(args.director or args.mic_device or args.idle_topic or args.evaluation)
+    if extended and not os.getenv('NEWAI_SERVICE_TICKET'):
+        parser.error('진행자 콘솔에는 작업대 공통 처리 연결이 필요해요.')
     chat = None
     try:
         with ExitStack() as stack:
@@ -173,8 +180,10 @@ def main():
                 vts_motion = stack.enter_context(Motion(os.getenv('NEWAI_VTS_PORT', 8001), strength=strength))
                 motion = vts_motion.speech
             bridge = stack.enter_context(NewAIUABridge(rehearsal=not args.video_id, voice=args.voice))
-            print('유아 언어 모델을 준비하고 있어요.', flush=True)
-            bridge.prepare_model()
+            print('선택한 언어 모델을 준비하고 있어요.', flush=True)
+            metadata = bridge.prepare_model()
+            if metadata and metadata.get('remote'):
+                print('외부 모델로 입력을 보낼 수 있어요. 공유하면 안 되는 정보는 입력하지 마세요.', flush=True)
             if args.voice:
                 print('음성 엔진을 미리 준비하고 있어요. 소리는 아직 나가지 않아요.', flush=True)
                 bridge.prepare_voice()
@@ -184,9 +193,17 @@ def main():
                 # Keep Python's Ctrl+C handling so in-flight model/voice output is actually stopped.
                 chat = pytchat.create(video_id=args.video_id, interruptable=False)
                 if args.auto:
-                    auto_status('auto_ready')
+                    if not extended:
+                        auto_status('auto_ready')
                 else:
                     print('수동 승인 모드 · 공개할 답에만 ‘공개’를 입력하세요.', flush=True)
+            if extended:
+                if args.auto:
+                    print('이번 연결 자동 출력 · 새 시청자·진행자·무입력 초안 중 검사 통과만 출력해요.', flush=True)
+                director(bridge, chat=chat, parse=viewer_question, obs=obs, voice=args.voice, motion=motion,
+                         automatic=args.auto, topics=args.idle_topic, idle_seconds=args.idle_seconds,
+                         mic_device=args.mic_device, evaluation=args.evaluation, metadata=metadata, notice=auto_status)
+            elif chat:
                 follow(chat, bridge, obs, args.voice, motion, automatic=args.auto)
             else:
                 rehearsal(bridge, obs, args.voice, motion)

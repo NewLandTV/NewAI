@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
 from install import install
 from ua_broadcast import AUTO_MESSAGES
 from ua_setup import (CONFIG, HERE, ROOT, TICKET, PRESETS, SECRETS, available_node, available_python, credential, discord_invite, prepare_steps,
-                      read_config, runtime_env, runtime_python, write_config)
+                      builtin_presets, read_config, runtime_env, runtime_python, service_env, write_config)
 from workbench_tools import NODE_VERSION
 from ua_vts import MESSAGES as VTS_MESSAGES
 
@@ -305,6 +305,9 @@ class StudioPanel(QWidget):
             if key == 'agents':
                 values[key] = [a for a in self.config[key] if a['id'] not in self.unsaved]
                 continue
+            if key in ('providers', 'ua_model'):
+                values[key] = self.config[key]
+                continue
             widget = self.entries[key]
             values[key] = (widget.isChecked() if isinstance(widget, QCheckBox) else widget.currentData()
                            if isinstance(widget, QComboBox) else widget.text().strip())
@@ -461,7 +464,7 @@ class StudioPanel(QWidget):
     @staticmethod
     def service_settings(config):
         return json.dumps({key: config[key] for key in ('python', 'node', 'native', 'debug', 'agents', 'preset', 'discord_agent',
-                                                      'ai_agent', 'broadcast_agent')}, sort_keys=True)
+                                                      'ai_agent', 'broadcast_agent', 'providers', 'ua_model')}, sort_keys=True)
 
     def start_service(self):
         if self.service is not None:
@@ -483,7 +486,7 @@ class StudioPanel(QWidget):
         self.service = process
         self.service_config = None
         qenv = QProcessEnvironment()
-        for key, value in self.environ(config).items():
+        for key, value in service_env(config).items():
             qenv.insert(key, value)
         process.setProcessEnvironment(qenv)
         process.setStandardErrorFile(QProcess.nullDevice())
@@ -504,6 +507,8 @@ class StudioPanel(QWidget):
                 elif match := re.fullmatch(rb'NEWAI_MODEL_MS (\d{1,7})\s*', line):
                     self.last_timing.setText(f'개발 진단 · 최근 생성 시간 {int(match[1]):,} ms')
                     self.last_timing.show()
+                elif re.fullmatch(rb'NEWAI_MODEL_DEVICE cpu CUDA_(INIT|LOAD|MEMORY|RUNTIME)\s*', line):
+                    self.status.setText('CUDA 실행에 실패해 허용된 CPU 경로로 전환했어요. 자세한 사유는 콘솔 점검에서 확인하세요.')
 
         def finished(*_):
             if self.service is process:
@@ -588,7 +593,7 @@ class StudioPanel(QWidget):
             raise RuntimeError('준비 전에 공통 처리를 먼저 중지해 주세요.')
         if self.relay and self.relay.poll() is None:
             raise RuntimeError('먼저 열려 있는 방송 리허설을 중지해 주세요.')
-        key = (config['python'], config['node'], config['preset'], tuple(a['preset'] for a in config['agents']), config['voice'], config['discord_voice'])
+        key = (config['python'], config['node'], builtin_presets(config), config['voice'], config['discord_voice'])
         if key != self.resume_key or not runtime_python(selected=config['python']).is_file():
             self.finished_steps.clear()
         self.resume_key = key

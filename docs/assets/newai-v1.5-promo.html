@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NewAI v1.5.0-dev · 가상 방송 리허설</title>
+<style>
+:root{font-family:Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;color:#1c2634;background:#e9e4f0;word-break:keep-all;--ink:#1c2634;--lilac:#e9e4f0;--amber:#f7c65e;--red:#a6323f}
+*{box-sizing:border-box}body{margin:0}main{position:relative;display:grid;grid-template-columns:37% 1fr;width:1920px;height:1080px;overflow:hidden;border:28px solid var(--ink)}
+.portrait{position:relative;isolation:isolate;background:#372e40;overflow:hidden;border-right:2px solid var(--ink)}
+.portrait img{position:absolute;width:100%;height:100%;object-fit:cover;object-position:50% 36%}
+.portrait::after{content:"";position:absolute;inset:0;z-index:0;background:linear-gradient(180deg,#1c263455,transparent 29%,transparent 69%,#1c2634dc)}
+.bracket{position:absolute;z-index:1;inset:32px;pointer-events:none;background:linear-gradient(#fff,#fff) left top/26px 2px no-repeat,linear-gradient(#fff,#fff) left top/2px 26px no-repeat,linear-gradient(#fff,#fff) right top/26px 2px no-repeat,linear-gradient(#fff,#fff) right top/2px 26px no-repeat,linear-gradient(#fff,#fff) left bottom/26px 2px no-repeat,linear-gradient(#fff,#fff) left bottom/2px 26px no-repeat,linear-gradient(#fff,#fff) right bottom/26px 2px no-repeat,linear-gradient(#fff,#fff) right bottom/2px 26px no-repeat}
+.frame-footer{position:absolute;z-index:1;bottom:54px;left:55px;right:55px;display:flex;justify-content:space-between;align-items:end;color:#fff}
+.frame-footer strong{font-size:37px;letter-spacing:-.025em}.frame-footer small{font-size:22px;line-height:1.6;color:#f3e7f1}
+.sheet{padding:59px 79px 40px 75px;position:relative;background:repeating-linear-gradient(0deg,transparent,transparent 69px,#2a2e4710 70px,#2a2e4710 71px),var(--lilac)}
+.top{display:flex;justify-content:space-between;align-items:center;padding-bottom:21px;border-bottom:2px solid var(--ink);font-size:27px;font-weight:700}
+.top span{background:var(--amber);font-size:22px;padding:9px 14px;border:1.5px solid var(--ink);display:flex;align-items:center;gap:9px}
+.top i{width:10px;height:10px;background:var(--red);border-radius:50%}
+h1{margin:36px 0 17px;font-size:89px;letter-spacing:-.045em;font-weight:850;line-height:1.09}
+.sub{font-size:31px;letter-spacing:-.015em;line-height:1.55;margin:0 0 31px;color:#3a4254}
+.cues{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border-block:2px solid var(--ink);background:#f7f4fa}
+.cue{padding:24px 23px;min-height:125px}.cue+.cue{border-left:1px solid #1c263466}.cue b{display:block;font-size:25px;margin-bottom:8px}.cue span{font-size:21px;color:#414b5c}
+.accent{display:inline-block;width:12px;height:12px;background:#ad3a51;margin-right:10px;vertical-align:2px}.cue:nth-child(2) .accent{background:#5b527d}.cue:nth-child(3) .accent{background:#2c6a63}
+.quote{position:relative;margin:30px 0 0;padding:22px 28px 25px 29px;border-left:6px solid var(--red);background:#f8f2e7}
+.quote p{font-size:28px;font-weight:700;line-height:1.35;letter-spacing:-.013em;margin:0 0 9px}.quote small{font-size:20px;color:#4b4350}
+.bottom{display:flex;align-items:center;justify-content:space-between;gap:15px;position:absolute;bottom:44px;left:75px;right:79px;font-size:20px;color:#41465a;font-weight:650}
+.bottom svg{width:111px;flex:none}
+</style>
+<main aria-label="NewAI v1.5.0-dev 가상 방송 리허설 인포그래픽">
+  <aside class="portrait">
+    <img src="../../ua-activity/v1.1/ua-portrait-v1.1.png" alt="은백색 단발과 붉은 리본을 한 유아의 기존 콘셉트 일러스트">
+    <div class="bracket" aria-hidden="true"></div>
+    <div class="frame-footer"><strong>유아 U.A.</strong><small>캐릭터 콘셉트</small></div>
+  </aside>
+  <section class="sheet">
+    <header class="top">NewAI <span><i aria-hidden="true"></i>v1.5.0-dev · 가상 리허설</span></header>
+    <h1>말을 걸어도,<br>잠시 조용해져도</h1>
+    <p class="sub">진행자와 시청자의 말을 먼저 듣고,<br>조용한 순간엔 정해 둔 주제로 말을 건네요.</p>
+    <div class="cues" aria-label="세 가지 입력">
+      <div class="cue"><b><i class="accent" aria-hidden="true"></i>진행자 마이크</b><span>직접 켠 5초만 듣기</span></div>
+      <div class="cue"><b><i class="accent" aria-hidden="true"></i>시청자 질문</b><span>새로 들어온 질문부터</span></div>
+      <div class="cue"><b><i class="accent" aria-hidden="true"></i>무입력 주제</b><span>미리 고른 주제 안에서</span></div>
+    </div>
+    <blockquote class="quote"><p>“별빛이 들어오는 블록 도서관에 가면,<br> 책들의 꽃이 흩리며 별처럼 빛나는 걸까?”</p><small>유아의 실제 무입력 초안 · Qwen3 1.7B · 비공개 리허설</small></blockquote>
+    <footer class="bottom">공개는 진행자 승인부터 · 에이전트마다 모델 선택
+      <svg viewBox="0 0 111 30" aria-hidden="true"><path fill="none" stroke="#a6323f" stroke-width="3" d="M0 15h13l6-5 8 12 8-19 9 24 8-20 9 13 6-5h44"/></svg>
+    </footer>
+  </section>
+</main>
+</html>

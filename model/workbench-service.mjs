@@ -3,12 +3,13 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { access, readFile, mkdir, writeFile, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { openModel, modelPath } from './gguf-context.mjs';
+import { endpointModel, fault, selection } from './providers.mjs';
 import runtime from '../local-model.js';
 
 const { LocalSpeech } = runtime;
 const channelField = { discord: 'discord_agent', 'ai-project': 'ai_agent', broadcast: 'broadcast_agent' };
 const ua = { id: 'ua', name: '유아(U.A.)', preset: 'quality', instructions: '', voice: true };
-const fault = code => Object.assign(new Error(code), { code });
+const cudaErrors = new Set(['CUDA_INIT', 'CUDA_MEMORY', 'CUDA_LOAD', 'CUDA_RUNTIME']);
 
 function lane(max = 4) {
     let tail = Promise.resolve(), pending = 0;
@@ -21,14 +22,38 @@ function lane(max = 4) {
     };
 }
 
-export function core(config, { load = async preset => {
+export async function loadBuiltin(preset, device) {
     const path = modelPath(preset);
     try { await access(path); } catch { throw fault('MODEL_FILES'); }
-    return openModel(path, { agentProfiles: true });
-}, speechFactory = () => new LocalSpeech(), observe = () => {} } = {}) {
-    const agents = new Map([['ua', { ...ua, preset: config.preset }], ...config.agents.map(agent => [agent.id, agent])]);
+    return openModel(path, { agentProfiles: true, device });
+}
+
+export function core(config, { load = loadBuiltin, connect = endpointModel,
+    speechFactory = () => new LocalSpeech(), observe = () => {}, deviceStatus = () => {} } = {}) {
+    const agents = new Map([['ua', { ...ua, preset: config.preset, model: config.ua_model }], ...config.agents.map(agent => [agent.id, agent])]);
     const modelLane = lane(), speechLane = lane();
-    let model, preset, speech, warmed = false;
+    let model, presetKey, fallback, speech, warmed = false;
+    async function unload() {
+        const previous = model;
+        model = presetKey = fallback = undefined;
+        if (previous) await previous.close();
+    }
+    async function builtin(spec, signal) {
+        const key = JSON.stringify([spec.id, spec.device, spec.cpu_fallback]);
+        if (key !== presetKey) {
+            await unload();
+            if (signal?.aborted) throw fault('CANCELLED');
+            try { model = await load(spec.id, spec.device); } catch (error) {
+                if (signal?.aborted) throw fault('CANCELLED');
+                if (!spec.cpu_fallback || !cudaErrors.has(error.code)) throw error;
+                model = await load(spec.id, 'cpu');
+                fallback = error.code;
+                deviceStatus({ device: 'cpu', fallback });
+            }
+            presetKey = key;
+        }
+        return key;
+    }
     function resolve(input) {
         const { client } = input;
         const id = client === 'preview' ? input.agent : Object.hasOwn(channelField, client) && config[channelField[client]];
@@ -38,25 +63,41 @@ export function core(config, { load = async preset => {
     return {
         async run(op, input) {
             const agent = resolve(input);
-            if (op === 'ready' || op === 'answer') return modelLane(async () => {
+            if (['ready', 'answer', 'catalog'].includes(op)) return modelLane(async () => {
                 if (input.signal?.aborted) throw fault('CANCELLED');
-                if (preset !== agent.preset) {
-                    if (model) await model.close();
-                    model = undefined;
-                    preset = undefined;
-                    model = await load(agent.preset);
-                    preset = agent.preset;
-                }
-                if (op === 'ready') return { persona: agent.id === 'ua' ? 'ua' : 'context' };
-                const broadcast = input.client === 'broadcast' ? input.broadcast : undefined;
+                const spec = selection(config, agent);
+                const local = spec.type === 'builtin';
+                const target = local ? undefined : connect(spec);
+                if (op === 'catalog') return { provider: spec.name, model: spec.id, remote: !local && !spec.local,
+                    ids: local ? ['fast', 'balanced', 'quality'] : await target.catalog(input.signal) };
+                const key = local ? await builtin(spec, input.signal) : undefined;
                 if (input.signal?.aborted) throw fault('CANCELLED');
-                const output = await model.answer({ prompt: input.prompt, signal: input.signal,
-                    history: input.client === 'broadcast' ? [] : input.history,
-                    voice: agent.voice && input.voice === true, broadcast,
+                const status = () => ({ provider: spec.name, model: spec.id, remote: !local && !spec.local,
+                    ...(local && { requested: spec.device, device: model.device ?? (fallback ? 'cpu' : spec.device),
+                        gpu_layers: model.gpu_layers ?? 0, fallback: fallback ?? null }) });
+                if (op === 'ready') return { persona: agent.id === 'ua' ? 'ua' : 'context', ...status(),
+                    ...(local ? {} : { catalog: await target.ready(input.signal) }) };
+                const broadcast = input.client === 'broadcast';
+                const request = { prompt: input.prompt, signal: input.signal, history: broadcast ? [] : input.history,
+                    voice: agent.voice && input.voice === true, broadcast: broadcast ? input.broadcast : undefined,
+                    source: broadcast ? input.source : undefined,
                     agentPersona: agent.id === 'ua' ? 'dev' : false,
-                    instructions: agent.id === 'ua' ? '' : `${agent.name}. ${agent.instructions}` });
+                    instructions: agent.id === 'ua' ? '' : `${agent.name}. ${agent.instructions}` };
+                let output;
+                try { output = await (local ? model : target).answer(request); } catch (error) {
+                    if (!local || spec.device !== 'cuda' || fallback || !cudaErrors.has(error.code)) throw error;
+                    await unload();
+                    if (!spec.cpu_fallback || input.signal?.aborted) throw error;
+                    model = await load(spec.id, 'cpu');
+                    presetKey = key;
+                    fallback = error.code;
+                    deviceStatus(status());
+                    if (input.signal?.aborted) throw fault('CANCELLED');
+                    output = await model.answer(request);
+                }
+                if (input.signal?.aborted) throw fault('CANCELLED');
                 if (output.timed_out) throw fault('TIMEOUT');
-                if (Number.isInteger(output.generation_ms)) observe(output.generation_ms);
+                if (Number.isInteger(output.generation_ms)) observe(output.generation_ms, status());
                 return output.text;
             });
             if (!agent.voice) throw fault('VOICE_TOOLS');
@@ -82,20 +123,22 @@ export function core(config, { load = async preset => {
                 }
             });
         },
-        close() { speech?.close(); },
+        async close() { speech?.close(); await unload(); },
     };
 }
 
 export function listener(engine, key) {
     const secret = Buffer.from(`Bearer ${key}`);
     const known = new Set(['MODEL_FILES', 'TIMEOUT', 'BUSY', 'AGENT', 'INVALID', 'VOICE_FILES', 'VOICE_TOOLS',
-        'VOICE_WARM', 'VOICE_STT_AUDIO', 'VOICE_STT', 'VOICE_TTS', 'RUNTIME_EXIT', 'RUNTIME_START']);
+        'VOICE_WARM', 'VOICE_STT_AUDIO', 'VOICE_STT', 'VOICE_TTS', 'RUNTIME_EXIT', 'RUNTIME_START', 'CANCELLED',
+        ...cudaErrors, 'PROVIDER_CONFIG', 'PROVIDER_REMOTE', 'PROVIDER_KEY', 'PROVIDER_AUTH', 'PROVIDER_LIMIT',
+        'PROVIDER_MODEL', 'PROVIDER_RESPONSE', 'PROVIDER_CONNECT']);
     return createServer(async (req, res) => {
         const send = (status, payload) => res.writeHead(status, { 'Content-Type': 'application/json',
             'Cache-Control': 'no-store', Connection: 'close' }).end(JSON.stringify(payload));
         const auth = Buffer.from(req.headers.authorization || '');
         if (auth.length !== secret.length || !timingSafeEqual(auth, secret)) return send(401, { error: 'AUTH' });
-        if (req.method !== 'POST' || !['/ready', '/answer', '/warm', '/stt', '/tts'].includes(req.url))
+        if (req.method !== 'POST' || !['/ready', '/answer', '/catalog', '/warm', '/stt', '/tts'].includes(req.url))
             return send(404, { error: 'INVALID' });
         const limit = req.url === '/stt' ? 3_080_000 : 16_384;
         if (!/^\d+$/.test(req.headers['content-length'] || '') || Number(req.headers['content-length']) > limit)
@@ -118,7 +161,10 @@ export function listener(engine, key) {
 
 async function main(configPath, ticketPath) {
     const engine = core(JSON.parse(await readFile(configPath, 'utf8')), {
-        observe: ms => { if (process.env.NEWAI_LOG === 'debug') console.log(`NEWAI_MODEL_MS ${ms}`); },
+        observe: (ms, { device, fallback }) => {
+            if (process.env.NEWAI_LOG === 'debug') console.log(`NEWAI_MODEL_MS ${ms}\nNEWAI_MODEL_DEVICE ${device || 'provider'} ${fallback || '-'}`);
+        },
+        deviceStatus: ({ device, fallback }) => console.log(`NEWAI_MODEL_DEVICE ${device} ${fallback}`),
     });
     const key = randomBytes(32).toString('hex');
     const server = listener(engine, key);
@@ -133,7 +179,7 @@ async function main(configPath, ticketPath) {
     const end = async () => {
         if (ending) return;
         ending = true;
-        engine.close();
+        engine.close().catch(() => {});
         await unlink(ticketPath).catch(() => {});
         process.exit(0);
     };
