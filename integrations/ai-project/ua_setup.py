@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+from hashlib import sha256
 import re
 import shutil
 import subprocess
@@ -14,31 +15,58 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 PRESETS = json.loads((ROOT / 'model/ua-presets.json').read_text(encoding='utf-8'))
-CONFIG = (Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'NewAI' if os.name == 'nt' else
-          Path.home() / '.config' / 'newai') / 'studio-dev.json'
+HOME = (Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'NewAI' if os.name == 'nt' else
+        Path.home() / '.config' / 'newai')
+ROOT_KEY = sha256(os.fsencode(os.path.normcase(str(ROOT)))).hexdigest()[:16]
+LEGACY = HOME / 'studio-dev.json'
+CONFIG = HOME / 'workbench.json'
+TICKET = HOME / f'workbench-{ROOT_KEY}.session'
 DEFAULTS = {'preset': 'quality', 'ai_project': '', 'obs': False, 'obs_port': '4455', 'obs_source': 'Answer Text',
-            'voice': False, 'discord_voice': False, 'vts': False, 'vts_port': '8001', 'vts_idle': 'normal', 'debug': False}
+            'voice': False, 'discord_voice': False, 'vts': False, 'vts_port': '8001', 'vts_idle': 'normal', 'debug': False,
+            'python': '', 'node': '', 'native': False, 'agents': [], 'discord_agent': 'ua', 'ai_agent': 'ua', 'broadcast_agent': 'ua'}
 SECRETS = {'obs': 'NEWAI_OBS_PASSWORD', 'discord': 'DISCORD_BOT_TOKEN'}
 
 
 def read_config(path=CONFIG):
+    if path == CONFIG and not path.exists():
+        path = LEGACY
     try:
         saved = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         saved = {}
     if not isinstance(saved, dict):
         saved = {}
+    return normalize(saved)
+
+
+def normalize(saved):
     config = {key: saved[key] if type(saved.get(key)) is type(default) else default for key, default in DEFAULTS.items()}
     if config['preset'] not in PRESETS:
         config['preset'] = DEFAULTS['preset']
     if config['vts_idle'] not in ('off', 'soft', 'normal'):
         config['vts_idle'] = DEFAULTS['vts_idle']
+    ids = {'ua'}
+    agents = []
+    for agent in config['agents'][:24]:
+        if not isinstance(agent, dict):
+            continue
+        id_, preset, name, instructions, voice = (agent.get(key) for key in ('id', 'preset', 'name', 'instructions', 'voice'))
+        if (not isinstance(id_, str) or not re.fullmatch('[a-f0-9]{32}', id_) or id_ in ids or
+                not isinstance(preset, str) or preset not in PRESETS or not isinstance(name, str) or not name.strip() or
+                not isinstance(instructions, str) or type(voice) is not bool):
+            continue
+        ids.add(id_)
+        agents.append(dict(id=id_, preset=preset, name=name.strip()[:48], instructions=instructions.strip()[:500], voice=voice))
+    config['agents'] = agents
+    for key in ('discord_agent', 'ai_agent', 'broadcast_agent'):
+        if config[key] not in ids:
+            config[key] = 'ua'
     return config
 
 
 def write_config(config, path=CONFIG):
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {key: config[key] for key in DEFAULTS if type(config.get(key)) is type(DEFAULTS[key])}
+    payload = normalize(config)
     with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as file:
         tmp = Path(file.name)
         try:
@@ -79,8 +107,9 @@ def credential(kind, *, value=None, remove=False):
         raise RuntimeError('운영체제의 비밀 보관함을 사용할 수 없어요. 이번 실행에만 입력해 주세요.') from None
 
 
-def runtime_python(root=ROOT):
-    return root / ('.venv/Scripts/python.exe' if os.name == 'nt' else '.venv/bin/python')
+def runtime_python(root=ROOT, selected=''):
+    folder = '.venv-' + sha256(os.fsencode(selected)).hexdigest()[:12] if selected else '.venv'
+    return root / folder / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
 
 
 def runtime_env(config, *, root=ROOT):
@@ -88,45 +117,65 @@ def runtime_env(config, *, root=ROOT):
                'LANG', 'LC_ALL', 'DISPLAY', 'XDG_RUNTIME_DIR', 'PULSE_SERVER', 'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH',
                'TERM', 'COMSPEC', 'PATHEXT', 'NEWAI_MODEL_ROOT', 'VIRTUAL_ENV'}
     env = {key: value for key, value in os.environ.items() if key.upper() in allowed}
-    env.update(NEWAI_ROOT=str(root), NEWAI_PYTHON=str(runtime_python(root)), NEWAI_ENGINE='ua',
+    env.update(NEWAI_ROOT=str(root), NEWAI_PYTHON=str(runtime_python(root, config.get('python', ''))), NEWAI_ENGINE='ua',
                NEWAI_UA_PRESET=config['preset'], NEWAI_LOG='debug' if config['debug'] else 'off',
                NEWAI_VOICE='1' if config['discord_voice'] else '0', NEWAI_OBS_PORT=config['obs_port'],
                NEWAI_OBS_SOURCE=config['obs_source'], NEWAI_VTS_PORT=config['vts_port'],
                NEWAI_VTS_IDLE=config['vts_idle'], PYTHONIOENCODING='utf-8')
+    if config.get('native'):
+        env['NEWAI_NATIVE'] = '1'
     return env
 
 
-def available_node():
-    node = shutil.which('node')
-    if not node:
-        raise RuntimeError('Node.js 24를 설치한 뒤 이 창을 다시 열어 주세요.')
-    check = subprocess.run([node, '--version'], capture_output=True, text=True, timeout=5)
-    version = re.match(r'^v(\d+)\.', check.stdout)
-    if check.returncode or version is None or int(version[1]) < 24:
-        raise RuntimeError('이 테스트판은 Node.js 24 이상이 필요해요.')
-    return node
+def available_node(selected=''):
+    if selected and not Path(selected).is_absolute():
+        raise RuntimeError('파일 선택으로 Node.js 실행 파일의 전체 위치를 지정해 주세요.')
+    portable = HOME / 'tools' / 'node' / 'node.exe'
+    candidates = (selected,) if selected else (shutil.which('node'), str(portable) if os.name == 'nt' else None,
+                                               str(Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'nodejs/node.exe') if os.name == 'nt' else None)
+    for node in filter(None, candidates):
+        try:
+            check = subprocess.run([node, '--version'], capture_output=True, text=True, timeout=5)
+            if not check.returncode and re.fullmatch(r'v24\.\d+\.\d+', check.stdout.strip()):
+                return node
+        except (OSError, subprocess.SubprocessError):
+            continue
+    raise RuntimeError('호환되는 Node.js 24를 찾지 못했어요. 실행 파일을 선택하거나 공식 배포본을 준비해 주세요.')
 
 
-def prepare_steps(config, *, python=sys.executable, root=ROOT):
-    node = available_node()
-    venv = runtime_python(root)
+def available_python(selected=''):
+    if selected and not Path(selected).is_absolute():
+        raise RuntimeError('파일 선택으로 Python 실행 파일의 전체 위치를 지정해 주세요.')
+    python = selected or sys.executable
+    check = subprocess.run([python, '-c', 'import sys, struct; print(f"{sys.version_info.major}.{sys.version_info.minor} {8*struct.calcsize(\'P\')}")'],
+                           capture_output=True, text=True, timeout=5)
+    if check.returncode or check.stdout.strip() != '3.11 64':
+        raise RuntimeError('Python 3.11 64비트 실행 파일을 선택해 주세요.')
+    return python
+
+
+def prepare_steps(config, *, root=ROOT):
+    node = available_node(config.get('node', ''))
+    python = available_python(config.get('python', ''))
+    venv = runtime_python(root, config.get('python', ''))
     if not venv.is_file():
-        yield '전용 실행 환경 만들기', [python, '-m', 'venv', str(root / '.venv')]
+        yield '전용 실행 환경 만들기', [python, '-m', 'venv', str(venv.parent.parent)]
     if os.name == 'nt':
         npm_cli = Path(node).parent / 'node_modules/npm/bin/npm-cli.js'
         if not npm_cli.is_file():
             raise RuntimeError('공식 Node.js 설치에서 npm을 포함해 설치해 주세요.')
         npm = [node, str(npm_cli)]
     else:
-        npm_exe = shutil.which('npm')
-        if not npm_exe:
+        npm_exe = Path(node).parent / 'npm'
+        if not npm_exe.is_file():
             raise RuntimeError('Node.js와 npm을 함께 설치해 주세요.')
-        npm = [npm_exe]
+        npm = [node, str(npm_exe.resolve())]
     requirements = HERE / 'requirements-dev.txt'
     yield '연결 도구 설치', [str(venv), '-m', 'pip', 'install', '-r', str(requirements)]
     yield '언어 실행 도구 설치', [*npm, 'ci', '--no-fund', '--no-audit']
     download = [str(venv), str(root / 'model/fetch_runtime.py')]
-    yield '언어 모델 다운로드 및 확인', [*download, PRESETS[config['preset']]['pack']]
+    for preset in dict.fromkeys([config['preset'], *(agent['preset'] for agent in config.get('agents', []))]):
+        yield f'{PRESETS[preset]["label"]} 다운로드 및 확인', [*download, PRESETS[preset]['pack']]
     if config['voice'] or config['discord_voice']:
         yield '음성 실행 도구 설치', [str(venv), '-m', 'pip', 'install', '-r', str(root / 'model/requirements-voice.txt')]
         yield '음성 모델 다운로드 및 확인', [*download, 'voice' if config['discord_voice'] else 'canora']

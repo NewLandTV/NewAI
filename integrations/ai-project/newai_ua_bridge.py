@@ -18,7 +18,7 @@ from ua_speech import Player, play_approved
 
 MAX_WIRE = 12 * 1024 * 1024
 WORKER_ENV = {'PATH', 'SYSTEMROOT', 'WINDIR', 'HOME', 'USERPROFILE', 'TMP', 'TEMP',
-              'NEWAI_MODEL_ROOT', 'NEWAI_GGUF', 'NEWAI_THREADS', 'NEWAI_GPU', 'NEWAI_UA_PRESET',
+              'NEWAI_MODEL_ROOT', 'NEWAI_GGUF', 'NEWAI_THREADS', 'NEWAI_GPU', 'NEWAI_UA_PRESET', 'NEWAI_NATIVE',
               'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH'}
 
 
@@ -108,6 +108,10 @@ class NewAIUABridge:
         self.history = deque(maxlen=3)
         self.last_turn = 0
         self.lock = Lock()
+        self.shared = None
+        if ticket := os.getenv('NEWAI_SERVICE_TICKET'):
+            from workbench_client import Workbench
+            self.shared = Workbench(ticket, 'broadcast')
 
     def _start_model(self):
         if self.worker is None:
@@ -122,9 +126,14 @@ class NewAIUABridge:
 
     def prepare_model(self):
         with self.lock:
-            self._start_model()
+            if self.shared:
+                self.shared.request('ready')
+            else:
+                self._start_model()
 
     def _answer(self, message, *, broadcast=''):
+        if self.shared:
+            return self.shared.request('answer', prompt=message, voice=self.voice, broadcast=broadcast).strip()[:350]
         self._start_model()
         if broadcast:
             return self.worker.exchange({'prompt': message, 'history': [], 'voice': self.voice,
@@ -170,6 +179,9 @@ class NewAIUABridge:
             return
         if not shutil.which('ffplay'):
             raise RuntimeError('음성을 재생하려면 ffplay를 설치하고 실행 경로에 추가해 주세요.')
+        if self.shared:
+            self.shared.request('warm')
+            return
         started = monotonic()
         self.speech = self._voice_worker()
         try:
@@ -203,6 +215,11 @@ class NewAIUABridge:
         with self.lock:
             try:
                 self._start_voice()
+                if self.shared:
+                    def synth(text):
+                        return base64.b64decode(self.shared.request('tts', text=text), validate=True)
+                    return play_approved(answer, synth, Player(player), parallel=synth,
+                                         motion=motion, caption=caption, approved_at=approved_at)
 
                 def synth_with(worker):
                     def synth(text):

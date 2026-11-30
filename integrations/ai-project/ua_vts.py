@@ -2,8 +2,12 @@
 from array import array
 from collections import deque
 from contextlib import contextmanager
+from functools import lru_cache
+from importlib.util import module_from_spec, spec_from_file_location
 import json
 from math import pi, sin, sqrt
+import os
+from pathlib import Path
 from sys import byteorder
 from threading import Event, Lock, Thread
 from time import monotonic, sleep
@@ -215,7 +219,7 @@ def pose(elapsed, strength, speaking):
             'FaceAngleX': yaw * amount, 'FaceAngleY': pitch * amount, 'FaceAngleZ': roll * amount}
 
 
-def pcm_levels(pcm, step):
+def python_pcm_levels(pcm, step):
     samples = array('h', pcm[:len(pcm) - len(pcm) % 4])
     if byteorder != 'little':
         samples.byteswap()
@@ -224,6 +228,25 @@ def pcm_levels(pcm, step):
         chunk = samples[index:index + frame]
         rms = sqrt(sum(value * value for value in chunk) / len(chunk))
         yield max(0., min(1., (rms - 150) / 5100))
+
+
+@lru_cache(maxsize=1)
+def native_audio():
+    path = Path(__file__).resolve().parents[2] / 'model/pcm_core.py'
+    if path.is_file():
+        spec = spec_from_file_location('newai_pcm_core', path)
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    return None  # Legacy Ai-project copies still work without native code.
+
+
+def pcm_levels(pcm, step):
+    if os.getenv('NEWAI_NATIVE') == '1' and (module := native_audio()):
+        if (levels := module.levels(pcm, round(48000 * step) * 2)) is not None:
+            yield from levels
+            return
+    yield from python_pcm_levels(pcm, step)
 
 
 class PlaybackEnvelope:

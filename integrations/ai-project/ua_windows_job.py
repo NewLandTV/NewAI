@@ -16,7 +16,7 @@ class Extended(ctypes.Structure):
                 ('job_memory', ctypes.c_size_t), ('peak_process', ctypes.c_size_t), ('peak_job', ctypes.c_size_t)]
 
 
-def run(command):
+def run(command, forward_input=False):
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     for method, args, result in (
         ('CreateJobObjectW', [ctypes.c_void_p, W.LPCWSTR], W.HANDLE),
@@ -33,13 +33,16 @@ def run(command):
     try:
         if not kernel.SetInformationJobObject(handle, 9, ctypes.byref(limit), ctypes.sizeof(limit)):
             raise ctypes.WinError(ctypes.get_last_error())
-        with subprocess.Popen([sys.executable, __file__, '--launch', *command], stdin=subprocess.PIPE) as gate:
+        with subprocess.Popen([sys.executable, __file__, '--launch-input' if forward_input else '--launch', *command],
+                              stdin=subprocess.PIPE) as gate:
             # The gate cannot spawn the task until it belongs to the job. If we die before this,
             # closing our pipe makes the gate exit without running anything.
             if not kernel.AssignProcessToJobObject(handle, int(gate._handle)):
                 gate.stdin.close()
                 raise ctypes.WinError(ctypes.get_last_error())
             gate.stdin.write(b'1')
+            if forward_input:
+                gate.stdin.write(sys.stdin.buffer.read(4096))
             gate.stdin.close()
             return gate.wait()
     finally:
@@ -47,8 +50,12 @@ def run(command):
 
 
 if __name__ == '__main__':
-    if sys.argv[1] == '--launch':
+    if sys.argv[1] in ('--launch', '--launch-input'):
         if sys.stdin.buffer.read(1) != b'1':
             sys.exit(1)
+        if sys.argv[1] == '--launch-input':
+            sys.exit(subprocess.run(sys.argv[2:], input=sys.stdin.buffer.read(4096)).returncode)
         sys.exit(subprocess.call(sys.argv[2:], stdin=subprocess.DEVNULL))
+    if sys.argv[1] == '--input':
+        sys.exit(run(sys.argv[2:], forward_input=True))
     sys.exit(run(sys.argv[1:]))

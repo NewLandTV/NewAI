@@ -1,5 +1,6 @@
 const { Client, Events, GatewayIntentBits } = require('discord.js');
 const { LocalModel, LocalSpeech, recognitionFailure } = require('./local-model');
+const { WorkbenchClient, workbenchModel } = require('./workbench-client');
 const { Conversations } = require('./conversation');
 const { diagnostic } = require('./diagnostics');
 const messages = require('./discord-status.json');
@@ -20,7 +21,9 @@ function modelFailure(error, starting = false) {
     return starting ? 'model_start_failed' : 'model_generation_failed';
 }
 
-function voiceRuntime(notice, load = () => new LocalSpeech()) {
+const loadModel = () => process.env.NEWAI_SERVICE_TICKET ? workbenchModel() : new LocalModel();
+
+function voiceRuntime(notice, load = () => process.env.NEWAI_SERVICE_TICKET ? new WorkbenchClient() : new LocalSpeech()) {
     let speech, stage = 'voice_loading', stopped = false;
     return {
         current: () => stage === 'voice_ready' && speech && !speech.closed ? { speech } :
@@ -49,7 +52,7 @@ async function localCheck(kind) {
         let model;
         try {
             report('model_loading');
-            model = new LocalModel();
+            model = loadModel();
             await model.ready;
         } catch (error) {
             model?.close();
@@ -95,7 +98,7 @@ async function main() {
     let model;
     report('model_loading');
     try {
-        model = new LocalModel();
+        model = loadModel();
         await model.ready;
         report('model_ready');
     } catch (error) {

@@ -21,7 +21,7 @@ jobs:
       - name: Install Discord and local runtime dependencies
         run: npm ci --no-audit --no-fund
       - name: Check context isolation and receive/decode logic
-        run: node --test test/context-voice.test.js test/diagnostics.test.js
+        run: node --test test/context-voice.test.js test/diagnostics.test.js test/workbench.test.js
       - name: Check training and speech module syntax
         run: python3 -m compileall -q model integrations
       - name: Check UA installation, broadcast gates, and mock VTube Studio motion
@@ -44,6 +44,14 @@ jobs:
           python -m pip install --only-binary=:all: -r model/requirements-voice.txt
       - name: Check raw PCM conversion and recognition errors
         run: python test/speech_pcm_test.py
+      - name: Build the optional Windows C++ core and verify portable-output equivalence
+        shell: pwsh
+        run: |
+          cmake -S native -B native/build -A x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build native/build --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python test/native_pcm_test.py
       - name: Fetch the pinned Canora and Whisper models
         run: python model/fetch_runtime.py voice
       - name: Run the real local Korean voice check with no bot or microphone
@@ -53,6 +61,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:NEWAI_PYTHON = (Get-Command python).Source
           $env:NEWAI_STUDIO = '1'
+          node index.js --check-voice
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:NEWAI_NATIVE = '1'
           node index.js --check-voice
   dev-installer-smoke:
     runs-on: windows-latest
@@ -70,7 +81,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test test/context-voice.test.js test/diagnostics.test.js
+          node --test test/context-voice.test.js test/diagnostics.test.js test/workbench.test.js
       - name: Check the offline setup and integration tests on Windows
         run: python -m unittest discover -s test -p 'test_ua*.py'
       - name: Verify the Windows job wrapper returns child exit codes
@@ -80,7 +91,15 @@ jobs:
           if not %errorlevel%==0 exit /b 1
           python integrations\ai-project\ua_windows_job.py python -c "raise SystemExit(7)"
           if not %errorlevel%==7 exit /b 1
+          echo preview-input| python integrations\ai-project\ua_windows_job.py --input python -c "import sys; raise SystemExit(0 if sys.stdin.read().strip()=='preview-input' else 1)"
+          if not %errorlevel%==0 exit /b 1
           exit /b 0
+      - name: Build the optional audio core for the Windows package
+        shell: pwsh
+        run: |
+          cmake -S native -B native/build -A x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build native/build --config Release
       - name: Launch the packaged installer in offline UI test mode
         id: package
         shell: pwsh
@@ -88,7 +107,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           $version = 'v' + (Get-Content package.json -Raw | ConvertFrom-Json).version
-          python scripts/package-dev.py "$env:RUNNER_TEMP\newai-package"
+          python scripts/package-dev.py "$env:RUNNER_TEMP\newai-package" --native-dll native/build/Release/newai_pcm.dll
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $zip = "$env:RUNNER_TEMP\newai-package\NewAI-$version-windows.zip"
           $checksum = ((Get-Content "$env:RUNNER_TEMP\newai-package\SHA256SUMS.txt") -split ' ')[0]
@@ -99,6 +118,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$extracted\.venv\Scripts\python.exe" "$extracted\test\ua_studio_smoke.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location $extracted
+          & '.\.venv\Scripts\python.exe' -c 'from model.pcm_core import library; assert library()'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
           "artifact=newai-$version-windows" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         with:

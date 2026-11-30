@@ -10,6 +10,7 @@ import sys
 from time import perf_counter
 
 from fetch_runtime import PACKS, ROOT, checksum
+from pcm_core import waveform_pcm
 
 
 PCM_RATE = 48_000
@@ -99,12 +100,7 @@ class Speech:
         if not len(waveform) or not np.isfinite(waveform).all():
             return b''
         # Double the 24 kHz waveform by linear interpolation; Discord takes 48 kHz stereo.
-        mono = np.empty(len(waveform) * 2, dtype=np.float32)
-        mono[::2] = waveform
-        mono[1:-1:2] = (waveform[:-1] + waveform[1:]) * .5
-        mono[-1] = waveform[-1]
-        samples = np.clip(mono * 32767, -32768, 32767).astype('<i2')
-        return np.repeat(samples, 2).tobytes()
+        return waveform_pcm(waveform, np)
 
 
 def show(value):

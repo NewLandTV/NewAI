@@ -8,7 +8,11 @@ if not exist "package-lock.json" (
     exit /b 1
 )
 if not exist ".venv\Scripts\python.exe" (
-    py -3.11 -m venv .venv
+    if /I "%~1"=="--smoke" (
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\prepare-python.ps1" -CheckOnly
+    ) else (
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\prepare-python.ps1"
+    )
     if errorlevel 1 goto python_missing
 )
 ".venv\Scripts\python.exe" -c "import PySide6, keyring" >nul 2>nul

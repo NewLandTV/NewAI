@@ -9,6 +9,10 @@ from ua_vts import VTS
 
 
 def run(task):
+    if task == 'preview':
+        from workbench_client import Workbench
+        prompt = sys.stdin.buffer.read(4096).decode('utf-8')
+        return Workbench(os.environ['NEWAI_SERVICE_TICKET'], 'preview', sys.argv[2]).request('answer', prompt=prompt)
     if task == 'model':
         with NewAIUABridge() as bridge:
             answer = ''.join(bridge.get_response('첫 리허설이에요. 유아답게 짧은 인사를 한 문장만 해 줘요.'))
@@ -23,7 +27,7 @@ def run(task):
     if task == 'sound':
         with NewAIUABridge(voice=True) as bridge:
             bridge.prepare_voice()
-            bridge.read_aloud('안녕하세요, 유아예요. 지금은 시험 재생이에요.')
+            bridge.read_aloud('안녕하세요. 지금은 시험 재생이에요.')
         return '시험 음성 재생을 마쳤어요.'
     if task in ('vts', 'vts-mouth', 'vts-gaze', 'vts-head'):
         with VTS(os.environ['NEWAI_VTS_PORT']) as vts:
