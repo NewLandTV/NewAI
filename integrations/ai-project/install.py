@@ -5,20 +5,25 @@ import json
 from pathlib import Path
 
 
-def install(target, *, versioned=False):
+def install(target, *, versioned=False, ticket=None):
     src = target.resolve() / 'src'
     if not ((src / 'chatbot.py').is_file() and (src / 'commands/__init__.py').is_file()):
         raise ValueError('Ai-project 리포지토리의 최상위 폴더를 지정하세요.')
     directory = Path(__file__).resolve().parent
     names = ('newai_ua_bridge.py', 'ua_broadcast.py', 'ua_diagnostics.py', 'ua_speech.py', 'ua_obs.py', 'ua_vts.py',
              'ua_moderation.py')
-    if versioned:
+    if ticket is not None:
+        module = src / 'commands/newai_workbench'
+        copies = [('workbench_command.py', module / '__init__.py'), ('workbench_client.py', module / 'workbench_client.py')]
+    elif versioned:
         module = src / 'commands/newai_ua_dev_v13'
         copies = [(name, module / name) for name in names] + [('command.py', module / '__init__.py')]
     else:
         copies = [(name, src / name) for name in names] + [('command.py', src / 'commands/newai_ua/__init__.py')]
     files = [(destination, (directory / name).read_bytes()) for name, destination in copies]
-    if versioned:
+    if ticket is not None:
+        files.append((module / 'newai_link.json', json.dumps({'ticket': str(ticket)}).encode('utf-8')))
+    elif versioned:
         # Package-local imports let this version coexist with all earlier installs.
         rewritten = tuple(f'from {name[:-3]} import '.encode() for name in names)
         for index, (file, data) in enumerate(files):

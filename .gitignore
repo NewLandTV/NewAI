@@ -2,6 +2,8 @@ node_modules
 config.json
 .env
 .venv/
+.venv-*/
+native/build/
 __pycache__/
 dataset/
 checkpoints/

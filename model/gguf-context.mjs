@@ -43,7 +43,7 @@ export function policy(prompt, history) {
     return '';
 }
 
-export function formatPrompt(prompt, history, voice, persona = false, broadcast) {
+export function formatPrompt(prompt, history, voice, persona = false, broadcast, instructions) {
     const role = (name, text) => `<|im_start|>${name}\n${text}<|im_end|>\n`;
     const dev = persona === 'dev';
     const system = (dev ? UA_SYSTEM : persona ? UA_PREAMBLE : PREAMBLE) + (voice ?
@@ -51,7 +51,8 @@ export function formatPrompt(prompt, history, voice, persona = false, broadcast)
     const publicStyle = broadcast === 'first' || broadcast === 'retry' ?
         '\n이 답변은 공개 방송에 사용해요. 욕설·비하·변형 표현을 인용하거나 따라 쓰지 말고, 누구에게나 들려줄 수 있는 해요체 한두 문장으로 답하세요.' +
         (broadcast === 'retry' ? '\n질문의 문제 표현을 반복하지 말고 뜻만 중립적인 새 문장으로 답하세요. 안전하게 답할 수 없다면 짧게 다른 질문을 부탁하세요.' : '') : '';
-    return role('system', system + publicStyle) + history.map(pair => role('user', clean(pair.user)) +
+    const style = clean(instructions);
+    return role('system', system + (style ? '\n이 에이전트의 이름·말투 지침: ' + style : '') + publicStyle) + history.map(pair => role('user', clean(pair.user)) +
         role('assistant', clean(pair.assistant))).join('') + role('user', clean(prompt)) +
         `<|im_start|>assistant\n${THINK_END}`;
 }
@@ -68,7 +69,7 @@ export function modelPath(preset = 'quality') {
     return path.join(process.env.NEWAI_MODEL_ROOT || path.join(os.homedir(), '.cache', 'newai'), pack, file);
 }
 
-export async function openModel(filename, { persona = false, guardedUA = true } = {}) {
+export async function openModel(filename, { persona = false, guardedUA = true, agentProfiles = false } = {}) {
     const dev = persona === 'dev';
     filename ??= process.env.NEWAI_GGUF || modelPath(dev ? (process.env.NEWAI_UA_PRESET || 'quality') : 'quality');
     const gpu = process.env.NEWAI_GPU === 'auto' ? 'auto' : false;
@@ -86,22 +87,25 @@ export async function openModel(filename, { persona = false, guardedUA = true } 
             if (!prompt) return { text: '', guarded: true };
             const history = (Array.isArray(request.history) ? request.history.slice(-3) : [])
                 .flatMap(pair => clean(pair?.user) && clean(pair?.assistant) ? [{ user: clean(pair.user), assistant: clean(pair.assistant) }] : []);
-            const guarded = (dev && guardedUA && uaBoundary(prompt)) || policy(prompt, history);
+            const requestedPersona = agentProfiles ? request.agentPersona : persona;
+            const agentDev = requestedPersona === 'dev';
+            const guarded = (agentDev && guardedUA && uaBoundary(prompt)) || policy(prompt, history);
             if (guarded) return { text: guarded, guarded: true };
             let tokens;
             do {
-                tokens = model.tokenize(formatPrompt(prompt, history, request.voice === true, persona, request.broadcast), true);
+                tokens = model.tokenize(formatPrompt(prompt, history, request.voice === true, requestedPersona, request.broadcast, agentProfiles && request.instructions), true);
             } while (tokens.length > 1650 && history.shift());
             if (tokens.length > 1650) return { text: '질문에서 가장 궁금한 부분을 한두 문장으로 좁혀 줄래요?', guarded: true };
-            const signal = AbortSignal.timeout(request.voice ? DEADLINE.voice : DEADLINE.text);
+            const deadline = AbortSignal.timeout(request.voice ? DEADLINE.voice : DEADLINE.text);
+            const signal = agentProfiles && request.signal ? AbortSignal.any([deadline, request.signal]) : deadline;
             try {
                 let first;
-                const text = await completion.generateCompletion(tokens, { maxTokens: dev ? (request.voice ? 54 : 92) : (request.voice ? 75 : 130),
+                const text = await completion.generateCompletion(tokens, { maxTokens: agentDev ? (request.voice ? 54 : 92) : (request.voice ? 75 : 130),
                     onTextChunk: chunk => { if (first == null && chunk.trim()) first = Math.round(performance.now() - start); },
-                    seed, temperature: dev ? .52 : .7, topP: .8, topK: 20, repeatPenalty: { penalty: 1.1 },
+                    seed, temperature: agentDev ? .52 : .7, topP: .8, topK: 20, repeatPenalty: { penalty: 1.1 },
                     customStopTriggers: STOP, disableContextShift: true, signal });
                 const raw = textOnly(text, request.voice ? 180 : 800);
-                return { text: dev ? shortUA(raw, request.voice ? 105 : 220) : raw, guarded: false,
+                return { text: agentDev ? shortUA(raw, request.voice ? 105 : 220) : raw, guarded: false,
                     first_ms: first ?? null, generation_ms: Math.round(performance.now() - start) };
             } catch (error) {
                 if (!signal.aborted) throw error;

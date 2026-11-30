@@ -1,4 +1,4 @@
-"""Package only a committed NewAI tree, with a Windows CRLF launcher and SHA-256."""
+"""Package the committed NewAI tree and an optional CI-built Windows audio DLL."""
 import argparse
 import hashlib
 from io import BytesIO
@@ -8,7 +8,7 @@ import subprocess
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
-def build(version, commit, output):
+def build(version, commit, output, native_dll=None):
     prefix = f'NewAI-{version}/'
     archive = subprocess.check_output(['git', 'archive', '--format=zip', '--prefix', prefix, commit])
     output.mkdir(parents=True, exist_ok=True)
@@ -21,6 +21,8 @@ def build(version, commit, output):
             if item.filename == launcher:
                 data = data.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
             package.writestr(item, data)
+        if native_dll:
+            package.write(native_dll, prefix + 'native/build/newai_pcm.dll')
     with path.open('rb') as handle:
         digest = hashlib.file_digest(handle, 'sha256').hexdigest()
     (output / 'SHA256SUMS.txt').write_text(f'{digest}  {path.name}\n', encoding='ascii')
@@ -31,6 +33,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
     parser.add_argument('--commit', default='HEAD')
+    parser.add_argument('--native-dll', type=Path)
     args = parser.parse_args()
     manifest = json.loads(subprocess.check_output(['git', 'show', f'{args.commit}:package.json']))
-    build(f'v{manifest["version"]}', args.commit, args.output)
+    build(f'v{manifest["version"]}', args.commit, args.output, args.native_dll)

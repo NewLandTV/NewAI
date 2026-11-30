@@ -127,7 +127,7 @@ def follow(chat, bridge, obs, voice, motion=None, *, automatic=False):
 
 
 def rehearsal(bridge, obs=None, voice=False, motion=None):
-    print('유아 리허설. /exit 종료 · /reset 문맥 지우기 · Ctrl+C 재생 중지 및 종료', flush=True)
+    print('방송 리허설. /exit 종료 · /reset 문맥 지우기 · Ctrl+C 재생 중지 및 종료', flush=True)
     while True:
         text = input('질문: ').strip()
         if text == '/exit':

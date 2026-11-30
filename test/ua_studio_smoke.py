@@ -32,14 +32,28 @@ def main():
         window = create_panel()
         window.resize(660, 760)
         window.show()
-        assert window.tabs.tabText(0) == '1. 디스코드'
-        assert window.tabs.count() == 4
+        assert window.tabs.tabText(0) == '실행 준비'
+        assert window.tabs.count() == 5
         app.processEvents()
         if path := os.environ.get('NEWAI_SMOKE_SCREEN'):
             assert window.grab().save(path + '.png')
             window.resize(530, 660)
             app.processEvents()
             assert window.grab().save(path + '-compact.png')
+        window.tabs.setCurrentIndex(1)
+        window.new_agent()
+        assert not window.values()['agents']
+        window.draft['name'].setText('방송 편집자')
+        window.draft['instructions'].setText('짧고 명확하게')
+        window.save_agent()
+        agent, = window.values()['agents']
+        assert agent['name'] == '방송 편집자'
+        window.entries['ai_agent'].setCurrentIndex(window.entries['ai_agent'].findData(agent['id']))
+        assert window.values()['ai_agent'] == agent['id'] and window.values()['discord_agent'] == 'ua'
+        if path:
+            app.processEvents()
+            assert window.grab().save(path + '-agent.png')
+        window.tabs.setCurrentIndex(2)
         try:
             with patch.object(window, 'checked_python', return_value=sys.executable), \
                     patch('ua_studio.available_node', return_value='node'), patch.object(window, 'start') as start:
@@ -67,7 +81,8 @@ def main():
             window.stop.click()
             assert wait_for(app, lambda: window.process is None)
 
-            with patch.object(window, 'checked_python', return_value=sys.executable):
+            with patch.object(window, 'checked_python', return_value=sys.executable), \
+                    patch.object(window, 'shared_env', side_effect=lambda _, env: env):
                 try:
                     window.launch_relay(automatic=True)
                     raise AssertionError('automatic without destinations/video')
