@@ -1,6 +1,6 @@
-# Windows 설치와 장비 점검 · NewAI v1.3.0-dev
+# Windows 설치와 장비 점검 · NewAI v1.3.1-dev
 
-`NewAI-v1.3.0-dev-windows.zip`을 이전 버전과 **다른 폴더**에 전부 풀고 **`NewAI.cmd`**를 열어요. 동봉 SHA-256으로 다운로드를 확인할 수 있어요. 서명된 EXE/MSI는 아니에요. Windows 64비트용 [Python 3.11](https://www.python.org/downloads/windows/)(`py` 포함)과 [Node.js 24](https://nodejs.org/en/download)(npm 포함)가 필요해요.
+`NewAI-v1.3.1-dev-windows.zip`을 이전 버전과 **다른 폴더**에 전부 풀고 **`NewAI.cmd`**를 열어요. 동봉 SHA-256으로 다운로드를 확인할 수 있어요. 서명된 EXE/MSI는 아니에요. Windows 64비트용 [Python 3.11](https://www.python.org/downloads/windows/)(`py` 포함)과 [Node.js 24](https://nodejs.org/en/download)(npm 포함)가 필요해요.
 
 ## 디스코드부터 시험해요
 

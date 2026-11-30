@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 from io import BytesIO
+import json
 from pathlib import Path
 import subprocess
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -31,4 +32,5 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     parser.add_argument('--commit', default='HEAD')
     args = parser.parse_args()
-    build('v1.3.0-dev', args.commit, args.output)
+    manifest = json.loads(subprocess.check_output(['git', 'show', f'{args.commit}:package.json']))
+    build(f'v{manifest["version"]}', args.commit, args.output)
