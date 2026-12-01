@@ -1,5 +1,7 @@
 # NewAI 멀티 에이전트 작업대 · v1.4.0-dev 검토판
 
+**v1.5 검토판을 처음 열었다면 [첫 대화 퀘스트](wiki/NewAI/Quick-Start.md)부터 보세요.** 외부 모델과 CUDA는 [새 문서실](wiki/NewAI/Home.md)에서 안내해요.
+
 ## 처음 열기
 
 1. Windows x64 검토용 ZIP을 새 폴더에 모두 풀고 **NewAI.cmd**를 열어요. Python 3.11 64비트를 먼저 찾고, 없으면 현재 Windows 사용자용 설치를 시작하거나 이미 설치한 `python.exe`를 선택할 수 있어요. WinGet 설치가 불가하면 공식 설치 안내를 열어요. 개인 설치로 진행하고 시스템 PATH와 기존 Python은 바꾸지 않아요.

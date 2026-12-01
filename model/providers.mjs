@@ -95,7 +95,7 @@ export function endpointModel(spec, { request = fetch, env = process.env, deadli
             const prompt = clean(req.prompt), history = dialog(req.history);
             if (!prompt) return { text: '' };
             const dev = req.agentPersona === 'dev';
-            const guarded = (dev && uaBoundary(prompt)) || policy(prompt, history);
+            const guarded = (dev && uaBoundary(prompt)) || policy(prompt, history, dev);
             if (guarded) return { text: guarded, guarded: true };
             const messages = [{ role: 'system', content: systemMessage(req.voice, req.agentPersona, req.broadcast, req.instructions, req.source) },
                 ...history.flatMap(({ user, assistant }) => [{ role: 'user', content: user }, { role: 'assistant', content: assistant }]),

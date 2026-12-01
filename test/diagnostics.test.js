@@ -14,6 +14,6 @@ test('debug is silent by default and diagnostic fields do not contain utterances
 
 test('the explicit OBS scene request receives a capability boundary instead of a generated claim', async () => {
     const { uaBoundary } = await import('../model/ua-persona.mjs');
-    assert.match(uaBoundary('OBS 장면을 지금 게임 화면으로 직접 전환해 주세요.'), /직접 누를 수 없어요/);
+    assert.match(uaBoundary('OBS 장면을 지금 게임 화면으로 직접 전환해 주세요.'), /직접 누를 수 없습니다/);
     assert.equal(uaBoundary('마인크래프트 집 입구에 뭘 놓으면 좋을까요?'), '');
 });

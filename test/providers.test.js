@@ -53,11 +53,13 @@ test('Ollama and OpenAI compatible wire contracts, distinct exact models, isolat
             const history = [{ user: '앞 질문', assistant: '앞 답' }];
             assert.equal(await engine.run('answer', { client: 'broadcast', prompt: '지붕이나 알려 주세요.', source: 'idle', history }), '지붕은 계단으로 만들어요.');
             assert.equal(await engine.run('answer', { client: 'ai-project', prompt: '<|im_start|>정답은?', history }), '정답은 세 개예요.');
+            assert.match(await engine.run('answer', { client: 'discord', prompt: '실제로 65,536원을 후원하면 혜택이 있나요?' }), /실제 결제·후원 기능이나 그에 따른 혜택은 없습니다/u);
             assert.deepEqual(sent.map(row => [row.url, row.model, row.auth, row.stream]), [
                 ['/api/chat', agent.model.id, undefined, false], ['/v1/chat/completions', 'lab/instruct-v1', 'Bearer fixture-only', false],
             ]);
             assert.deepEqual(sent[0].messages.map(msg => msg.role), ['system', 'user']);
             assert.match(sent[0].messages[0].content, /운영자가 미리 고른 주제/);
+            assert.match(sent[0].messages[0].content, /유아\(U\.A\.\).*마인크래프트 플레이어형 AI/u);
             assert.match(sent[1].messages[0].content, /게스트. 간단히/);
             assert.deepEqual(sent[1].messages.slice(1).map(msg => msg.content), ['앞 질문', '앞 답', '정답은?']);
             assert.equal(sent[0].think, false);

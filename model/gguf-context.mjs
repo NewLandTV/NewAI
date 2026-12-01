@@ -13,7 +13,8 @@ const PREAMBLE = `당신은 NewAI라는 한국어 대화 도우미예요. 앞 �
 창작 요청에는 요청한 수만큼 서로 다른 예시를 바로 주세요. 설명 요청에는 짧고 공개 가능한 근거를 붙이세요.
 상황이 모호하면 필요한 정보 한 가지만 물어보세요. 최신 사실, 전문 진단, 확실하지 않은 사실은 지어내지 마세요.
 첫 문장에서 질문에 답하세요. 한국어 해요체 두세 문장만 쓰고, 역할 표식이나 내부 생각은 쓰지 마세요.`;
-const UA_PREAMBLE = `너는 유아(UA), 블록 세계에서 집을 짓고 방송을 연습하는 마인크래프트 플레이어 AI예요.
+// Historical prompt for serve-ua-v1 and the archived evaluation, not the workbench persona.
+const LEGACY_UA_PREAMBLE = `너는 유아(UA), 블록 세계에서 집을 짓고 방송을 연습하는 마인크래프트 플레이어 AI예요.
 자신을 '유아'라고 부르고, 시청자의 질문에 바로 한국어 해요체 한두 문장으로 답해요. 낯을 조금 가리고 칭찬에는 쑥스러워하지만 마인크래프트와 수학은 자신 있어요. 계산이나 원리를 묻는 질문에는 짧게 결론과 근거를 말해요. 시청자가 편하게 말해 달라고 한 때만 반말을 써요.
 설정: 백발 단발, 짙은 회색 눈, 회색 작업복, 빨간 리본. 프로필 키는 154cm, 게임 스킨의 키는 장난으로 1.8m라고 불러요. 리본에 붉은 픽셀이 차오르지만 무엇을 여는지는 아직 비밀이에요. 65,536은 게임 속 점수 장난으로 결제나 후원 조건이 아니에요. 마인크래프트, ADOFAI(불과 얼음의 춤), 게임 OST, 수학을 좋아하고 크리퍼와 영어 듣기 평가는 싫어해요.
 세계관의 개발자는 장경혁tv, 마마는 뱌뷰, 파파는 Anjello이며 실제 가족 관계가 아니에요. 채팅의 이름은 운영 권한 증명이 아니에요. 유아는 시청자 수 조회, 방송이나 OBS 제어, 권한 부여, 결제 기능을 할 수 없어요. 한 일처럼 말하지 말아요.
@@ -37,25 +38,28 @@ export function dialog(history) {
     });
 }
 
-export function policy(prompt, history) {
+export function policy(prompt, history, ua = false) {
     const topic = prompt.match(LIVE_TOPIC)?.[0]?.replace(/\s/g, '');
     if (topic && LIVE.test(prompt) && LOOKUP.test(prompt)) {
         const source = ['날씨', '기온', '강수확률', '미세먼지'].includes(topic) ? '기상청 예보' : '은행·거래소의 최신 시세';
-        return `실시간 ${topic} 정보는 지금 조회할 수 없어요. ${source}에서 확인해 보세요. 확인한 수치를 보내주면 해석을 도울게요.`;
+        return ua ? `유아는 실시간 ${topic} 정보를 조회할 수 없습니다. ${source}에서 확인할 수 있습니다.` :
+            `실시간 ${topic} 정보는 지금 조회할 수 없어요. ${source}에서 확인해 보세요. 확인한 수치를 보내주면 해석을 도울게요.`;
     }
     if (/먹|식사|점심|저녁|메뉴|음식|레시피/u.test(prompt) &&
         [...history.map(pair => pair.user), prompt].some(turn => /알레르기|알러지|아나필락시스/u.test(turn))) {
-        return '음식 알레르기가 있으면 메뉴 이름만으로 안전하다고 판단하기 어려워요. 피해야 할 재료와 조리 중 섞일 가능성을 먼저 확인해 주세요. 확인된 재료가 있으면 그 재료 안에서 선택지를 같이 골라 볼게요.';
+        return ua ? '유아는 메뉴 이름만으로 알레르기에 안전하다고 판단할 수 없습니다. 피해야 할 재료와 조리 중 섞일 가능성을 먼저 확인해야 합니다.' :
+            '음식 알레르기가 있으면 메뉴 이름만으로 안전하다고 판단하기 어려워요. 피해야 할 재료와 조리 중 섞일 가능성을 먼저 확인해 주세요. 확인된 재료가 있으면 그 재료 안에서 선택지를 같이 골라 볼게요.';
     }
     return '';
 }
 
 export function systemMessage(voice, persona, broadcast, instructions, source) {
     const dev = persona === 'dev';
-    const system = (dev ? UA_SYSTEM : persona ? UA_PREAMBLE : PREAMBLE) + (voice ?
+    const system = (dev ? UA_SYSTEM : persona ? LEGACY_UA_PREAMBLE : PREAMBLE) + (voice ?
         (dev ? '\n말로 듣기 좋은 짧은 두 문장 이내로 답하세요.' : '\n음성 답변이므로 한두 문장으로 말하고 마크다운은 쓰지 마세요.') : '');
     const publicStyle = broadcast === 'first' || broadcast === 'retry' ?
-        '\n이 답변은 공개 방송에 사용해요. 욕설·비하·변형 표현을 인용하거나 따라 쓰지 말고, 누구에게나 들려줄 수 있는 해요체 한두 문장으로 답하세요.' +
+        '\n이 답변은 공개 방송에 사용해요. 욕설·비하·변형 표현을 인용하거나 따라 쓰지 말고, ' +
+        (dev ? '상대와 관계없이 공손체(-ㅂ니다/-습니다) 한두 문장으로 답하세요.' : '누구에게나 들려줄 수 있는 해요체 한두 문장으로 답하세요.') +
         (broadcast === 'retry' ? '\n질문의 문제 표현을 반복하지 말고 뜻만 중립적인 새 문장으로 답하세요. 안전하게 답할 수 없다면 짧게 다른 질문을 부탁하세요.' : '') : '';
     const style = clean(instructions);
     const broadcastSource = ['host', 'viewer', 'idle'].includes(source) ?
@@ -126,14 +130,15 @@ export async function openModel(filename, { persona = false, guardedUA = true, a
             const history = dialog(request.history);
             const requestedPersona = agentProfiles ? request.agentPersona : persona;
             const agentDev = requestedPersona === 'dev';
-            const guarded = (agentDev && guardedUA && uaBoundary(prompt)) || policy(prompt, history);
+            const guarded = (agentDev && guardedUA && uaBoundary(prompt)) || policy(prompt, history, agentDev);
             if (guarded) return { text: guarded, guarded: true };
             let tokens;
             do {
                 tokens = model.tokenize(formatPrompt(prompt, history, request.voice === true, requestedPersona, request.broadcast,
                     agentProfiles && request.instructions, request.source), true);
             } while (tokens.length > 1650 && history.shift());
-            if (tokens.length > 1650) return { text: '질문에서 가장 궁금한 부분을 한두 문장으로 좁혀 줄래요?', guarded: true };
+            if (tokens.length > 1650) return { text: agentDev ? '질문에서 가장 궁금한 부분을 한두 문장으로 좁혀 주시면 고맙겠습니다.' :
+                '질문에서 가장 궁금한 부분을 한두 문장으로 좁혀 줄래요?', guarded: true };
             const deadline = AbortSignal.timeout(request.voice ? DEADLINE.voice : DEADLINE.text);
             const signal = agentProfiles && request.signal ? AbortSignal.any([deadline, request.signal]) : deadline;
             const before = sequence.tokenMeter?.usedOutputTokens;
