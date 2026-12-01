@@ -21,7 +21,7 @@ jobs:
       - name: Install Discord and local runtime dependencies
         run: npm ci --no-audit --no-fund
       - name: Check context isolation and receive/decode logic
-        run: node --test test/context-voice.test.js test/diagnostics.test.js test/workbench.test.js test/providers.test.js
+        run: node --test test/context-voice.test.js test/diagnostics.test.js test/workbench.test.js test/providers.test.js test/ua-persona.test.js
       - name: Check training and speech module syntax
         run: python3 -m compileall -q model integrations
       - name: Check UA installation, broadcast gates, and mock VTube Studio motion
@@ -116,7 +116,11 @@ jobs:
           $extracted = "$env:RUNNER_TEMP\newai-extracted\NewAI-$version"
           & "$extracted\NewAI.cmd" --smoke
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$extracted\.venv\Scripts\python.exe" -c 'from PySide6 import QtMultimedia'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$extracted\.venv\Scripts\python.exe" "$extracted\test\ua_studio_smoke.py"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$extracted\.venv\Scripts\python.exe" "$extracted\test\ua_smd_smoke.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Push-Location $extracted
           & '.\.venv\Scripts\python.exe' -c 'from model.pcm_core import library; assert library()'

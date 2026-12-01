@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / 'integrations/ai-project'))
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ua_broadcast import AUTO_MESSAGES
-from ua_setup import DEFAULTS
+from ua_config import ConfigFile
 from ua_studio import DISCORD_STATUS, create_panel
 
 
@@ -28,12 +28,12 @@ def wait_for(app, check, timeout=8):
 
 def main():
     app = QApplication([])
-    with patch('ua_studio.read_config', return_value=dict(DEFAULTS)), patch('ua_studio.write_config'):
-        window = create_panel()
+    with TemporaryDirectory() as profile:
+        window = create_panel(settings=ConfigFile(Path(profile) / 'workbench.json', None))
         window.resize(660, 760)
         window.show()
         assert window.tabs.tabText(0) == '실행 준비'
-        assert window.tabs.count() == 5
+        assert window.tabs.count() == 7
         app.processEvents()
         if path := os.environ.get('NEWAI_SMOKE_SCREEN'):
             assert window.grab().save(path + '.png')

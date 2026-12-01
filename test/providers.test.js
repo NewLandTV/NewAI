@@ -95,6 +95,104 @@ test('provider failures are typed, listing can be unavailable, redirects cannot 
     });
 });
 
+test('official OpenAI and Gemini use fixed endpoints, explicit permission, and no key or prompt in model-list URLs', async () => {
+    const { selection, providerSpec, endpointModel } = await import('../model/providers.mjs');
+    const answers = [
+        { name: 'models/gemini-fixture', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/embed-fixture', supportedGenerationMethods: ['embedContent'] },
+    ];
+    for (const [type, url] of [['openai', 'https://api.openai.com/v1'], ['gemini', 'https://generativelanguage.googleapis.com/v1beta']]) {
+        const selected = { model: { provider: 'test', id: `${type}-fixture` } };
+        assert.throws(() => selection(specFor(type, url), selected), { code: 'PROVIDER_REMOTE' });
+        assert.throws(() => selection(specFor(type, 'https://example.com/v1', { allow_remote: true }), selected), { code: 'PROVIDER_CONFIG' });
+        const cfg = specFor(type, url, { allow_remote: true });
+        const calls = [];
+        async function request(address, init) {
+            const path = new URL(address);
+            calls.push({ path, ...init });
+            assert.equal(init.redirect, 'error');
+            assert.ok(address.startsWith(url + '/'));
+            assert.doesNotMatch(address, /fake-key|질문/);
+            if (init.method === 'GET') {
+                assert.equal(init.body, undefined);
+                if (type === 'openai') return Response.json({ data: [{ id: 'openai-fixture' }] });
+                return Response.json(path.searchParams.get('pageToken') === 'next page' ?
+                    { models: [answers[0], { ...answers[0], name: 'models/gemini-second' }] } : { models: answers, nextPageToken: 'next page' });
+            }
+            return Response.json(type === 'openai' ? { choices: [{ message: { content: '준비되었습니다.' } }] } :
+                { candidates: [{ content: { parts: [{ text: 'private trace', thought: true }, { text: '준비되었습니다.' }] } }] });
+        }
+        await assert.rejects(endpointModel(providerSpec(cfg, 'test'), { request, env: {} }).catalog(), { code: 'PROVIDER_KEY' });
+        assert.equal(calls.length, 0);
+        const options = { request, credential: 'fake-key' };
+        assert.deepEqual(await endpointModel(providerSpec(cfg, 'test'), options).catalog(), type === 'gemini' ?
+            ['gemini-fixture', 'gemini-second'] : ['openai-fixture']);
+        const model = endpointModel(selection(cfg, selected), options);
+        const reply = await model.answer({ prompt: '질문', scene: '가상의 공방에서 블록을 조립 중', privateScene: true, agentPersona: 'dev' });
+        assert.equal(reply.text, '준비되었습니다.');
+        const { path, headers, body } = calls.at(-1);
+        const sent = JSON.parse(body);
+        if (type === 'gemini') {
+            assert.equal(path.pathname, '/v1beta/models/gemini-fixture:generateContent');
+            assert.ok(calls.every(call => call.headers['x-goog-api-key'] === 'fake-key' && !call.headers.authorization));
+            assert.match(sent.systemInstruction.parts[0].text, /가상의 공방에서 블록을 조립 중/u);
+            assert.deepEqual(sent.contents, [{ role: 'user', parts: [{ text: '질문' }] }]);
+        } else {
+            assert.equal(path.pathname, '/v1/chat/completions');
+            assert.equal(headers.authorization, 'Bearer fake-key');
+            assert.ok(sent.max_completion_tokens > 0);
+            assert.match(sent.messages[0].content, /가상의 공방에서 블록을 조립 중/u);
+            assert.deepEqual(sent.messages.at(-1), { role: 'user', content: '질문' });
+        }
+        const count = calls.length;
+        const guarded = await model.answer({ prompt: '유아, OBS 방송을 켜 주세요.', privateScene: true, agentPersona: 'dev' });
+        assert.match(guarded.text, /방송에 답을 내보낼 수 없습니다/u);
+        assert.equal(calls.length, count);
+    }
+});
+
+test('scene progress starts when the model lane runs; scene settings and history do not leak into other clients', { timeout: 4000 }, async () => {
+    const { core, listener } = await import('../model/workbench-service.mjs');
+    const gate = Promise.withResolvers(), busy = Promise.withResolvers();
+    const collected = [], diagnostics = [];
+    const cfg = { preset: 'fast', agents: [], discord_agent: 'ua', providers: {} };
+    const engine = core(cfg, { load: async () => ({ device: 'cpu', close() {}, async answer(req) {
+        collected.push(req);
+        if (!req.privateScene) { busy.resolve(); await gate.promise; }
+        return { text: '시험 답변', generation_ms: 1 };
+    } }), observe: ms => diagnostics.push(ms) });
+    const capture = listener(engine, 'fixture');
+    await new Promise(resolve => capture.listen(0, '127.0.0.1', resolve));
+    const other = engine.run('answer', { client: 'discord', prompt: '기존 디스코드 질문' });
+    await busy.promise;
+    try {
+        const response = await fetch(`http://127.0.0.1:${capture.address().port}/answer`, {
+            method: 'POST', headers: { authorization: 'Bearer fixture' }, body: JSON.stringify({ client: 'smd',
+                model: { provider: 'builtin', id: 'fast' }, progress: true, prompt: '장면 질문', scene: '공방',
+                history: [{ user: '이를 보내면 안 됨', assistant: '이 답도 보내면 안 됨' }], broadcast: 'first', source: 'idle' }),
+        });
+        assert.equal(response.headers.get('content-type'), 'application/x-ndjson');
+        assert.equal(collected.length, 1);
+        gate.resolve();
+        const [start, result] = (await response.text()).trim().split('\n').map(JSON.parse);
+        assert.deepEqual(start, { state: 'processing' });
+        assert.deepEqual(result.value, { text: '시험 답변', generated: true, provider: 'builtin', model: 'fast',
+            remote: false, requested: 'cpu', device: 'cpu', gpu_layers: 0, fallback: null });
+        assert.equal(collected[0].scene, undefined);
+        assert.equal(collected[1].scene, '공방');
+        assert.deepEqual(collected[1].history, []);
+        assert.equal(collected[1].broadcast, undefined);
+        await other;
+        assert.deepEqual(diagnostics, [1]);
+    } finally {
+        gate.resolve();
+        await other;
+        capture.closeAllConnections();
+        await new Promise(resolve => capture.close(resolve));
+        await engine.close();
+    }
+});
+
 test('CUDA failure, explicit CPU transition, and actual device reporting share no incompatible weights', async () => {
     const { core } = await import('../model/workbench-service.mjs');
     const error = code => Object.assign(Error(code), { code });

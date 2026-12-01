@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getLlama, LlamaCompletion, LlamaLogLevel } from 'node-llama-cpp';
-import { shortUA, UA_SYSTEM, uaBoundary } from './ua-persona.mjs';
+import { shortUA, UA_SCENE_PROFILE, UA_SYSTEM, uaBoundary } from './ua-persona.mjs';
 
 const presets = JSON.parse(await readFile(new URL('./ua-presets.json', import.meta.url), 'utf8'));
 
@@ -53,9 +53,9 @@ export function policy(prompt, history, ua = false) {
     return '';
 }
 
-export function systemMessage(voice, persona, broadcast, instructions, source) {
+export function systemMessage(voice, persona, broadcast, instructions, source, scene, privateScene) {
     const dev = persona === 'dev';
-    const system = (dev ? UA_SYSTEM : persona ? LEGACY_UA_PREAMBLE : PREAMBLE) + (voice ?
+    const system = (dev ? (privateScene ? UA_SCENE_PROFILE : UA_SYSTEM) : persona ? LEGACY_UA_PREAMBLE : PREAMBLE) + (voice ?
         (dev ? '\n말로 듣기 좋은 짧은 두 문장 이내로 답하세요.' : '\n음성 답변이므로 한두 문장으로 말하고 마크다운은 쓰지 마세요.') : '');
     const publicStyle = broadcast === 'first' || broadcast === 'retry' ?
         '\n이 답변은 공개 방송에 사용해요. 욕설·비하·변형 표현을 인용하거나 따라 쓰지 말고, ' +
@@ -66,12 +66,16 @@ export function systemMessage(voice, persona, broadcast, instructions, source) {
         '\n게임 화면, 현재 방송 상황, 시청자 수를 볼 수 없어요. 보거나 조작했다고 말하지 마세요. 입력으로 확인되지 않은 상황을 지어내지 마세요.' +
         (source === 'idle' ? ' 입력은 운영자가 미리 고른 주제일 뿐이에요. 일어난 사건이나 들어온 질문처럼 말하지 말고 그 주제로 가벼운 시청자용 질문이나 상상 한 문장만 말하세요.' :
             source === 'host' ? ' 입력은 진행자의 말이에요. 방송·게임 조작 요청은 실행할 수 없어요.' : ' 입력은 시청자 질문이에요.') : '';
-    return system + (style ? '\n이 에이전트의 이름·말투 지침: ' + style : '') + publicStyle + broadcastSource;
+    const base = system + (style ? '\n이 에이전트의 이름·말투 지침: ' + style : '') + publicStyle + broadcastSource;
+    if (!privateScene) return base;
+    const setting = clean(scene).slice(0, 360);
+    return base + '\n' + (setting ? '장소나 행동을 묻는 질문에는 아래 가상 상황을 참고하세요. 이는 가상의 설정이지 실제 관찰이 아닙니다.\n가상 상황: ' + JSON.stringify(setting) :
+        '정해진 가상 상황이 없습니다. 어디서 무엇을 하는지 물으면 정해진 상황이 없다고 답하세요.');
 }
 
-export function formatPrompt(prompt, history, voice, persona = false, broadcast, instructions, source) {
+export function formatPrompt(prompt, history, voice, persona = false, broadcast, instructions, source, scene, privateScene) {
     const role = (name, text) => `<|im_start|>${name}\n${text}<|im_end|>\n`;
-    return role('system', systemMessage(voice, persona, broadcast, instructions, source)) + history.map(pair => role('user', clean(pair.user)) +
+    return role('system', systemMessage(voice, persona, broadcast, instructions, source, scene, privateScene)) + history.map(pair => role('user', clean(pair.user)) +
         role('assistant', clean(pair.assistant))).join('') + role('user', clean(prompt)) +
         `<|im_start|>assistant\n${THINK_END}`;
 }
@@ -130,12 +134,13 @@ export async function openModel(filename, { persona = false, guardedUA = true, a
             const history = dialog(request.history);
             const requestedPersona = agentProfiles ? request.agentPersona : persona;
             const agentDev = requestedPersona === 'dev';
-            const guarded = (agentDev && guardedUA && uaBoundary(prompt)) || policy(prompt, history, agentDev);
+            const privateScene = agentProfiles && request.privateScene === true;
+            const guarded = (agentDev && guardedUA && uaBoundary(prompt, privateScene)) || policy(prompt, history, agentDev);
             if (guarded) return { text: guarded, guarded: true };
             let tokens;
             do {
                 tokens = model.tokenize(formatPrompt(prompt, history, request.voice === true, requestedPersona, request.broadcast,
-                    agentProfiles && request.instructions, request.source), true);
+                    agentProfiles && request.instructions, request.source, request.scene, privateScene), true);
             } while (tokens.length > 1650 && history.shift());
             if (tokens.length > 1650) return { text: agentDev ? '질문에서 가장 궁금한 부분을 한두 문장으로 좁혀 주시면 고맙겠습니다.' :
                 '질문에서 가장 궁금한 부분을 한두 문장으로 좁혀 줄래요?', guarded: true };
@@ -144,7 +149,8 @@ export async function openModel(filename, { persona = false, guardedUA = true, a
             const before = sequence.tokenMeter?.usedOutputTokens;
             try {
                 let first;
-                const text = await completion.generateCompletion(tokens, { maxTokens: agentDev ? (request.voice ? 54 : 92) : (request.voice ? 75 : 130),
+                const maxTokens = agentDev ? (request.voice ? 54 : privateScene ? 64 : 92) : (request.voice ? 75 : 130);
+                const text = await completion.generateCompletion(tokens, { maxTokens,
                     onTextChunk: chunk => { if (first == null && chunk.trim()) first = Math.round(performance.now() - start); },
                     seed, temperature: agentDev ? .52 : .7, topP: .8, topK: 20, repeatPenalty: { penalty: 1.1 },
                     customStopTriggers: STOP, disableContextShift: true, signal });

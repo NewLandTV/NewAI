@@ -7,12 +7,40 @@ from pathlib import Path
 from threading import Event, Thread
 
 
+class WorkbenchError(RuntimeError):
+    def __init__(self, code):
+        self.code = code
+        messages = {'BUSY': '로컬 모델이 사용 중이에요. 잠시 뒤 다시 시도해 주세요.',
+                    'MODEL_FILES': '선택한 모델 파일을 먼저 준비해 주세요.',
+                    'AGENT': '이 연결의 에이전트를 저장한 뒤 공통 처리를 다시 시작해 주세요.',
+                    'TIMEOUT': '처리 시간이 초과됐어요. 모델과 도구가 켜져 있는지 확인해 주세요.',
+                    'VOICE_TOOLS': '선택한 에이전트의 음성 설정과 음성 도구를 확인해 주세요.',
+                    'VOICE_FILES': 'Whisper와 Canora 파일을 먼저 준비해 주세요.',
+                    'VOICE_STT_AUDIO': '음성 인식에 전달된 형식이 맞지 않아요. 마이크를 다시 골라 주세요.',
+                    'VOICE_STT': '음성을 글로 바꾸지 못했어요. 다시 말하거나 글로 입력해 주세요.',
+                    'VOICE_TTS': '답변을 소리로 바꾸지 못했어요. 음성 도구를 확인해 주세요.',
+                    'RUNTIME_START': '로컬 음성 도구를 열 수 없어요. 먼저 실행 준비를 해 주세요.',
+                    'PROVIDER_CONFIG': '제공자와 모델 설정을 확인해 주세요.',
+                    'PROVIDER_REMOTE': '이 연결에 외부 전송을 따로 허용해야 해요.',
+                    'PROVIDER_KEY': '이 연결의 키를 모델 연결 탭에서 입력해 주세요.',
+                    'PROVIDER_AUTH': '제공자가 연결 권한을 확인하지 못했어요. 키와 모델 권한을 확인해 주세요.',
+                    'PROVIDER_LIMIT': '모델 제공자의 사용 한도에 도달했어요. 잠시 뒤 다시 시도해 주세요.',
+                    'PROVIDER_MODEL': '제공자에서 정확한 모델 이름을 찾지 못했어요.',
+                    'PROVIDER_CONNECT': '모델 제공자에 연결하지 못했어요. 실행 상태와 주소를 확인해 주세요.',
+                    'PROVIDER_RESPONSE': '모델 제공자가 사용 가능한 답을 보내지 않았어요.',
+                    'CUDA_INIT': 'NVIDIA CUDA를 초기화하지 못했어요. 드라이버와 실행 환경을 확인해 주세요.',
+                    'CUDA_MEMORY': 'CUDA에서 메모리를 할당하지 못했어요. 더 작은 모델을 선택해 보세요.',
+                    'CUDA_LOAD': 'CUDA로 모델을 올리지 못했어요. 모델 및 장치를 확인해 주세요.',
+                    'CUDA_RUNTIME': 'CUDA 실행 중 오류가 났어요.'}
+        super().__init__(messages.get(code, '모델이나 음성 도구를 실행하지 못했어요. 작업대에서 준비 상태를 확인해 주세요.'))
+
+
 class Workbench:
     def __init__(self, ticket, client, agent=None):
         self.ticket, self.client, self.agent = Path(ticket), client, agent
         self.session_key = None
 
-    def request(self, operation, *, cancel=None, **fields):
+    def request(self, operation, *, cancel=None, started=None, **fields):
         done = Event()
         if cancel is not None and cancel.is_set():
             raise InterruptedError()
@@ -42,11 +70,22 @@ class Workbench:
                     Thread(target=interrupt, daemon=True).start()
                     if cancel.is_set():
                         raise InterruptedError()
+                if started is not None and self.client == 'smd':
+                    fields['progress'] = True
                 connection.request('POST', '/' + operation, json.dumps(dict(fields, client=self.client, agent=self.agent)),
                                    {'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
                 response = connection.getresponse()
                 with response:
-                    data = json.loads(response.read(12 * 1024 * 1024))
+                    limit = 12 * 1024 * 1024
+                    if started is not None and response.getheader('Content-Type') == 'application/x-ndjson':
+                        data = json.loads(response.readline(limit))
+                        if data == {'state': 'processing'}:
+                            if cancel is not None and cancel.is_set():
+                                raise InterruptedError()
+                            started()
+                            data = json.loads(response.readline(limit))
+                    else:
+                        data = json.loads(response.read(limit))
             finally:
                 done.set()
                 connection.close()
@@ -56,24 +95,11 @@ class Workbench:
             raise RuntimeError('NewAI 작업대에서 공통 처리를 시작해 주세요. 이미 켰다면 연결을 다시 확인해 주세요.') from None
         if cancel is not None and cancel.is_set():
             raise InterruptedError()
-        if response.status != 200:
-            errors = {'BUSY': '로컬 모델이 사용 중이에요. 잠시 뒤 다시 시도해 주세요.',
-                      'MODEL_FILES': '선택한 모델 파일을 먼저 준비해 주세요.',
-                      'AGENT': '이 연결의 에이전트를 저장한 뒤 공통 처리를 다시 시작해 주세요.',
-                      'TIMEOUT': '답을 만드는 시간이 초과됐어요.',
-                      'VOICE_TOOLS': '선택한 에이전트의 음성 설정과 음성 도구를 확인해 주세요.',
-                      'VOICE_FILES': 'Whisper와 Canora 파일을 먼저 준비해 주세요.',
-                      'PROVIDER_CONFIG': '에이전트의 제공자 이름과 모델 설정을 확인해 주세요.',
-                      'PROVIDER_REMOTE': '이 연결은 외부 전송 허용과 HTTPS 주소가 필요해요.',
-                      'PROVIDER_KEY': '공통 처리를 실행한 환경에 지정한 모델 키가 없어요.',
-                      'PROVIDER_AUTH': '모델 제공자가 이 연결의 권한을 확인하지 못했어요.',
-                      'PROVIDER_LIMIT': '모델 제공자의 사용 한도에 도달했어요. 잠시 뒤 다시 시도해 주세요.',
-                      'PROVIDER_MODEL': '제공자에서 정확한 모델 ID를 찾지 못했어요.',
-                      'PROVIDER_CONNECT': '모델 제공자에 연결하지 못했어요. 실행 상태와 주소를 확인해 주세요.',
-                      'PROVIDER_RESPONSE': '모델 제공자가 사용 가능한 답을 보내지 않았어요.',
-                      'CUDA_INIT': 'NVIDIA CUDA를 초기화하지 못했어요. 드라이버와 실행 환경을 확인해 주세요.',
-                      'CUDA_MEMORY': 'CUDA에서 메모리를 할당하지 못했어요. 더 작은 모델을 선택해 보세요.',
-                      'CUDA_LOAD': 'CUDA로 모델을 올리지 못했어요. 모델 및 장치를 확인해 주세요.',
-                      'CUDA_RUNTIME': 'CUDA 실행 중 오류가 났어요.'}
-            raise RuntimeError(errors.get(data.get('error'), '모델이나 음성 도구를 실행하지 못했어요. 작업대에서 준비 상태를 확인해 주세요.'))
+        if not isinstance(data, dict):
+            raise WorkbenchError('INVALID')
+        if response.status != 200 or 'value' not in data:
+            code = data.get('error')
+            if code == 'CANCELLED':
+                raise InterruptedError()
+            raise WorkbenchError(code if isinstance(code, str) else 'INVALID')
         return data['value']

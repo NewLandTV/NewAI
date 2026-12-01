@@ -15,10 +15,15 @@ if not exist ".venv\Scripts\python.exe" (
     )
     if errorlevel 1 goto python_missing
 )
-".venv\Scripts\python.exe" -c "import PySide6, keyring" >nul 2>nul
+".venv\Scripts\python.exe" -c "from PySide6 import QtWidgets; import keyring" >nul 2>nul
 if errorlevel 1 (
     ".venv\Scripts\python.exe" -m pip install -r "integrations\ai-project\requirements-studio.txt"
     if errorlevel 1 goto install_failed
+)
+".venv\Scripts\python.exe" -c "from PySide6 import QtMultimedia" >nul 2>nul
+if errorlevel 1 (
+    ".venv\Scripts\python.exe" -m pip install -r "integrations\ai-project\requirements-studio-audio.txt"
+    if errorlevel 1 echo 장면 음성 장치 도구를 준비하지 못했어요. 텍스트 작업대는 계속 열어요.
 )
 if /I "%~1"=="--smoke" (
     ".venv\Scripts\python.exe" "integrations\ai-project\ua_studio.py" --smoke

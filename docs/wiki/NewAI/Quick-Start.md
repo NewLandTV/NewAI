@@ -7,7 +7,7 @@
 ## 준비물
 
 - **Windows x64 PC**, 설치와 첫 모델 다운로드에 쓸 인터넷, 모델과 실행 도구를 저장할 여유 공간이 필요해요. Python **3.11 64비트**, Node.js **24와 npm**이 필요하며 아래 단계에서 확인해요.
-- 이 문서의 기능을 보려면 [PR #8의 검토 브랜치](https://github.com/NewLandTV/NewAI/tree/feat/model-providers-broadcast-engine)에서 **Code → Download ZIP**을 누르세요. ZIP 전체를 쓰기 가능한 새 폴더에 풀어요. Git을 쓰는 사람은 [PR #8](https://github.com/NewLandTV/NewAI/pull/8)의 브랜치를 별도 폴더에서 받아도 돼요. 이전 출시 ZIP에는 v1.5의 모델 연결 설정이 없어요.
+- 이 안내는 **v1.6.0-dev** 소스를 기준으로 해요. ZIP으로 받았다면 쓰기 가능한 새 폴더에 모두 풀어 주세요. [v1.5.0-dev 출시판의 첫 실행 안내](https://github.com/NewLandTV/NewAI/blob/v1.5.0-dev/docs/wiki/NewAI/Quick-Start.md)는 따로 있어요. 그 출시판에는 **모델 연결**과 **SMD 장면** 탭이 없어요.
 - 이 안내는 Windows 화면을 기준으로 해요. 다른 운영체제에서 작업대를 직접 열려면 [기존 실행 안내](../../install-v1.3-dev.md)를 참고하세요. 그 안내의 이전 버전 ZIP이 아니라 이 검토판의 소스가 필요해요.
 
 ## 1. 실행 준비
@@ -29,4 +29,5 @@
 ## 다음 갈림길
 
 - 같은 유아에게 다른 모델로 말을 걸기: [퀘스트 2 · 모델 교체](Model-Providers.md).
+- 가상 상황을 주고 신호를 따라가기: [퀘스트 3 · SMD 장면](SMD-Scenes.md).
 - 이제 내장 모델로 쓰기: 추가 설치는 필요 없어요. 창을 닫으면 공통 처리와 연결된 대화도 끝나요. 같은 PC의 다른 프로그램에서 말을 걸려면 [Ai-project 퀘스트](../Ai-project/NewAI-Integration.md)를 따라가세요.
