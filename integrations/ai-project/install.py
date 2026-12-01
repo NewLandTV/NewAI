@@ -11,7 +11,7 @@ def install(target, *, versioned=False, ticket=None):
         raise ValueError('Ai-project 리포지토리의 최상위 폴더를 지정하세요.')
     directory = Path(__file__).resolve().parent
     names = ('newai_ua_bridge.py', 'ua_broadcast.py', 'ua_diagnostics.py', 'ua_speech.py', 'ua_obs.py', 'ua_vts.py',
-             'ua_moderation.py')
+             'ua_moderation.py', 'ua_director.py')
     if ticket is not None:
         module = src / 'commands/newai_workbench'
         copies = [('workbench_command.py', module / '__init__.py'), ('workbench_client.py', module / 'workbench_client.py')]

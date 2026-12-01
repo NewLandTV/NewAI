@@ -23,8 +23,40 @@ CONFIG = HOME / 'workbench.json'
 TICKET = HOME / f'workbench-{ROOT_KEY}.session'
 DEFAULTS = {'preset': 'quality', 'ai_project': '', 'obs': False, 'obs_port': '4455', 'obs_source': 'Answer Text',
             'voice': False, 'discord_voice': False, 'vts': False, 'vts_port': '8001', 'vts_idle': 'normal', 'debug': False,
-            'python': '', 'node': '', 'native': False, 'agents': [], 'discord_agent': 'ua', 'ai_agent': 'ua', 'broadcast_agent': 'ua'}
+             'python': '', 'node': '', 'native': False, 'agents': [], 'discord_agent': 'ua', 'ai_agent': 'ua', 'broadcast_agent': 'ua',
+             'providers': {}, 'ua_model': {}}
 SECRETS = {'obs': 'NEWAI_OBS_PASSWORD', 'discord': 'DISCORD_BOT_TOKEN'}
+MODEL_KEY = r'NEWAI_MODEL_KEY_[A-Z0-9_]{1,48}'
+PROVIDER_ID = r'[a-z][a-z0-9_-]{0,31}'
+
+
+def model_settings(value):
+    fields = {'provider': (str, PROVIDER_ID), 'id': (str, r'[\w.][\w./:@-]{0,159}'),
+              'device': (str, r'cpu|cuda'), 'cpu_fallback': (bool, None)}
+    if not isinstance(value, dict) or not value.keys() <= fields.keys():
+        return {'provider': None}
+    for key, val in value.items():
+        kind, pattern = fields[key]
+        if type(val) is not kind or (pattern and not re.fullmatch(pattern, val, re.ASCII)):
+            return {'provider': None}
+    return dict(value)
+
+
+def provider_settings(providers):
+    result = {}
+    fields = {'type': (str, r'ollama|openai-compatible'), 'url': (str, r'https?://[\w.:\[\]-]+(?:/[\w./-]*)?'),
+              'key_env': (str, MODEL_KEY), 'allow_remote': (bool, None), 'skip_catalog': (bool, None)}
+    for name, entry in list(providers.items())[:24]:
+        if not re.fullmatch(PROVIDER_ID, name) or name == 'builtin':
+            continue
+        result[name] = {}
+        if not isinstance(entry, dict) or not entry.keys() <= fields.keys():
+            continue
+        if not all(type(val) is fields[key][0] and (not fields[key][1] or
+                   (len(val) <= 300 and re.fullmatch(fields[key][1], val, re.ASCII))) for key, val in entry.items()):
+            continue
+        result[name] = dict(entry)
+    return result
 
 
 def read_config(path=CONFIG):
@@ -41,6 +73,8 @@ def read_config(path=CONFIG):
 
 def normalize(saved):
     config = {key: saved[key] if type(saved.get(key)) is type(default) else default for key, default in DEFAULTS.items()}
+    config['ua_model'] = model_settings(saved.get('ua_model', {}))
+    config['providers'] = provider_settings(config['providers'])
     if config['preset'] not in PRESETS:
         config['preset'] = DEFAULTS['preset']
     if config['vts_idle'] not in ('off', 'soft', 'normal'):
@@ -57,6 +91,8 @@ def normalize(saved):
             continue
         ids.add(id_)
         agents.append(dict(id=id_, preset=preset, name=name.strip()[:48], instructions=instructions.strip()[:500], voice=voice))
+        if 'model' in agent:
+            agents[-1]['model'] = model_settings(agent['model'])
     config['agents'] = agents
     for key in ('discord_agent', 'ai_agent', 'broadcast_agent'):
         if config[key] not in ids:
@@ -127,6 +163,24 @@ def runtime_env(config, *, root=ROOT):
     return env
 
 
+def service_env(config, *, root=ROOT):
+    env = runtime_env(config, root=root)
+    for provider in config.get('providers', {}).values():
+        key = provider.get('key_env', '')
+        if re.fullmatch(MODEL_KEY, key) and key in os.environ:
+            env[key] = os.environ[key]
+    if 'CUDA_VISIBLE_DEVICES' in os.environ:
+        env['CUDA_VISIBLE_DEVICES'] = os.environ['CUDA_VISIBLE_DEVICES']
+    return env
+
+
+def builtin_presets(config):
+    pairs = [(config['preset'], config.get('ua_model', {})),
+             *((agent['preset'], agent.get('model', {})) for agent in config['agents'])]
+    return tuple(dict.fromkeys(model.get('id', preset) for preset, model in pairs
+                               if model.get('provider', 'builtin') == 'builtin' and model.get('id', preset) in PRESETS))
+
+
 def available_node(selected=''):
     if selected and not Path(selected).is_absolute():
         raise RuntimeError('파일 선택으로 Node.js 실행 파일의 전체 위치를 지정해 주세요.')
@@ -174,11 +228,11 @@ def prepare_steps(config, *, root=ROOT):
     yield '연결 도구 설치', [str(venv), '-m', 'pip', 'install', '-r', str(requirements)]
     yield '언어 실행 도구 설치', [*npm, 'ci', '--no-fund', '--no-audit']
     download = [str(venv), str(root / 'model/fetch_runtime.py')]
-    for preset in dict.fromkeys([config['preset'], *(agent['preset'] for agent in config.get('agents', []))]):
+    for preset in builtin_presets(config):
         yield f'{PRESETS[preset]["label"]} 다운로드 및 확인', [*download, PRESETS[preset]['pack']]
     if config['voice'] or config['discord_voice']:
         yield '음성 실행 도구 설치', [str(venv), '-m', 'pip', 'install', '-r', str(root / 'model/requirements-voice.txt')]
-        yield '음성 모델 다운로드 및 확인', [*download, 'voice' if config['discord_voice'] else 'canora']
+        yield '음성 모델 다운로드 및 확인', [*download, 'voice']
     yield '설치 도구 호환성 확인', [str(venv), '-m', 'pip', 'check']
 
 

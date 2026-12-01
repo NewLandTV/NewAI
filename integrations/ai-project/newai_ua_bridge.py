@@ -127,13 +127,14 @@ class NewAIUABridge:
     def prepare_model(self):
         with self.lock:
             if self.shared:
-                self.shared.request('ready')
+                return self.shared.request('ready')
             else:
                 self._start_model()
 
-    def _answer(self, message, *, broadcast=''):
+    def _answer(self, message, *, broadcast='', source=None, cancel=None):
         if self.shared:
-            return self.shared.request('answer', prompt=message, voice=self.voice, broadcast=broadcast).strip()[:350]
+            return self.shared.request('answer', prompt=message, voice=self.voice, broadcast=broadcast,
+                                       source=source, cancel=cancel).strip()[:350]
         self._start_model()
         if broadcast:
             return self.worker.exchange({'prompt': message, 'history': [], 'voice': self.voice,
@@ -147,12 +148,12 @@ class NewAIUABridge:
             self.last_turn = monotonic()
         return text[:350]
 
-    def _response(self, message, *, broadcast=''):
+    def _response(self, message, *, broadcast='', source=None, cancel=None):
         if not isinstance(message, str) or not (text := message.strip()[:420]):
             return
         with self.lock:
             try:
-                result = self._answer(text, broadcast=broadcast)
+                result = self._answer(text, broadcast=broadcast, source=source, cancel=cancel)
             except (OSError, RuntimeError):
                 if self.worker:
                     self.worker.close()
@@ -165,8 +166,13 @@ class NewAIUABridge:
         """Ai-project Studio/CLI contract: an iterable of strings; never tool commands."""
         return self._response(message)
 
-    def broadcast_candidate(self, message, *, retry=False):
-        return self._response(message, broadcast='retry' if retry else 'first')
+    def broadcast_candidate(self, message, *, retry=False, source=None, cancel=None):
+        return self._response(message, broadcast='retry' if retry else 'first', source=source, cancel=cancel)
+
+    def transcribe(self, pcm, cancel):
+        if not self.shared:
+            raise RuntimeError('마이크 리허설에는 공통 처리 연결이 필요해요.')
+        return self.shared.request('stt', pcm=base64.b64encode(pcm).decode('ascii'), cancel=cancel)
 
     def prepare_voice(self):
         if not self.voice:
@@ -206,7 +212,7 @@ class NewAIUABridge:
                 setattr(self, name, None)
                 worker.close()
 
-    def read_aloud(self, answer, *, motion=None, caption=None, approved_at=None):
+    def read_aloud(self, answer, *, motion=None, caption=None, approved_at=None, cancel=None):
         if not self.voice:
             return
         player = shutil.which('ffplay')
@@ -214,12 +220,12 @@ class NewAIUABridge:
             raise RuntimeError('음성을 재생하려면 ffplay를 설치하고 실행 경로에 추가해 주세요.')
         with self.lock:
             try:
-                self._start_voice()
                 if self.shared:
                     def synth(text):
-                        return base64.b64decode(self.shared.request('tts', text=text), validate=True)
-                    return play_approved(answer, synth, Player(player), parallel=synth,
-                                         motion=motion, caption=caption, approved_at=approved_at)
+                        return base64.b64decode(self.shared.request('tts', text=text, cancel=cancel), validate=True)
+                    return play_approved(answer, synth, Player(player, cancel=cancel), parallel=synth,
+                                         motion=motion, caption=caption, approved_at=approved_at, cancel=cancel)
+                self._start_voice()
 
                 def synth_with(worker):
                     def synth(text):

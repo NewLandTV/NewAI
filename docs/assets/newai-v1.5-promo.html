@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="유아의 공방 일러스트와 NewAI 개발판에서 시험한 비공개 리허설을 소개합니다. 실제 방송이 아닙니다.">
+  <title>유아의 공방 · NewAI 비공개 리허설</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+      color: #fbefdc;
+      background: #221e1e;
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+      --warm-muted: #d3c1a9;
+      --line: #76645a;
+      --paper: #f1e5d0;
+      --ink: #302620;
+      --red: #8a2d38;
+    }
+    *, *::after { box-sizing: border-box; }
+    body { margin: 0; }
+    h1, h2, p, figure, ol, blockquote { margin: 0; }
+    h1, h2 { text-wrap: balance; }
+    .poster {
+      max-width: 1920px;
+      min-height: 1080px;
+      margin-inline: auto;
+      padding: 43px 62px 37px;
+      display: flex;
+      flex-direction: column;
+      gap: 25px;
+      background: radial-gradient(ellipse at 22% 23%, #4b3830, transparent 61%), #251e21;
+    }
+    .masthead, .folio, .art figcaption {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 8px 22px;
+    }
+    .masthead { align-items: center; border-bottom: 1px solid var(--line); padding-bottom: 19px; }
+    .brand { display: flex; align-items: baseline; gap: 9px 22px; flex-wrap: wrap; }
+    .brand strong { font-size: 42px; font-weight: 850; }
+    .brand span, .folio { color: var(--warm-muted); font-size: 21px; }
+    .flag { padding: 8px 15px; border: 1px solid #ed9d9e; color: #ffe2db; background: #50252d; font-size: 23px; font-weight: 750; }
+    .grid { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; grid-template-areas: "profile notes"; gap: 34px; }
+    .profile-panel { grid-area: profile; }
+    .art { border: 1px solid var(--line); }
+    .art img { display: block; width: 100%; height: auto; }
+    .art figcaption { padding: 10px 16px; color: var(--warm-muted); font-size: 20px; line-height: 1.55; }
+    .art figcaption strong { color: #fff0d8; font-weight: 700; }
+    .profile { display: grid; grid-template-columns: 1.1fr 1fr; gap: 13px 22px; margin-top: 20px; align-items: center; }
+    .profile h2 { font-size: 52px; font-weight: 820; line-height: 1.1; text-wrap: wrap; }
+    .profile h2 span { font-size: 34px; font-weight: 600; color: #efafac; }
+    .profile p { font-size: 23px; color: var(--warm-muted); line-height: 1.65; margin-top: 5px; }
+    .profile .measure {
+      border-left: 3px solid #bf686d;
+      padding-left: 20px;
+      margin: 0 0 0 auto;
+      font-variant-numeric: tabular-nums;
+    }
+    .measure strong { color: #fff0d8; font-size: 27px; }
+    .notes {
+      grid-area: notes;
+      background: linear-gradient(90deg, #b2a08129 1px, transparent 1px) 0 0 / 33px 33px, var(--paper);
+      color: var(--ink);
+      border-top: 7px solid var(--red);
+      padding: 28px 36px 29px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .kicker { font-size: 22px; color: var(--red); font-weight: 780; }
+    h1 { font-size: clamp(46px, 4.05vw, 79px); line-height: 1.08; font-weight: 850; }
+    h1 span { display: block; }
+    .intro { font-size: 27px; line-height: 1.65; }
+    .cues { list-style: none; padding: 0; border-block: 1px solid #9c8574; }
+    .cues li { display: grid; grid-template-columns: 38px minmax(148px, auto) 1fr; align-items: baseline; gap: 9px; padding: 11px 0; }
+    .cues li + li { border-top: 1px solid #baa997; }
+    .cues li span { font-size: 19px; color: var(--red); font-weight: 800; font-variant-numeric: tabular-nums; }
+    .cues li strong { font-size: 24px; }
+    .cues li p { font-size: 22px; line-height: 1.48; }
+    .draft { padding: 14px 18px; background: #fff8e9; border-left: 4px solid var(--red); }
+    .draft figcaption { color: var(--red); font-size: 19px; font-weight: 750; }
+    .draft blockquote { font-size: 24px; line-height: 1.5; font-weight: 700; margin-top: 4px; }
+    .folio { border-top: 1px solid var(--line); padding-top: 16px; }
+    .folio span { color: #ffd5cc; }
+    @media (max-width: 1550px) {
+      .poster { min-height: auto; padding: clamp(24px, 3vw, 43px) clamp(18px, 3.25vw, 62px); }
+      .grid { gap: 24px; }
+      .cues li { grid-template-columns: 27px auto 1fr; }
+    }
+    @media (max-width: 1080px) {
+      .grid { grid-template-columns: 1fr; grid-template-areas: "notes" "profile"; }
+      .notes { padding: clamp(18px, 4vw, 36px); }
+    }
+    @media (max-width: 560px) {
+      .poster { gap: 17px; }
+      .brand strong { font-size: 32px; }
+      .brand span, .flag { font-size: 16px; }
+      .art figcaption, .profile p, .folio, .draft figcaption { font-size: 15px; }
+      .profile { grid-template-columns: 1fr; }
+      .profile h2 { font-size: 36px; }
+      .profile h2 span { font-size: 27px; }
+      .profile .measure { margin: 0; padding-left: 11px; }
+      .measure strong, .draft blockquote { font-size: 19px; }
+      h1 { font-size: clamp(33px, 10vw, 54px); }
+      .kicker, .cues li span { font-size: 15px; }
+      .intro, .cues li strong { font-size: 18px; }
+      .cues li { grid-template-columns: 23px 1fr; gap: 2px 7px; padding: 8px 0; }
+      .cues li p { grid-column: 2; font-size: 15px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="poster">
+    <header class="masthead">
+      <p class="brand"><strong>NewAI</strong><span>v1.5.0-dev · 공방 기록 01</span></p>
+      <p class="flag">비공개 리허설 · 실제 방송 아님</p>
+    </header>
+    <div class="grid">
+      <section class="notes" aria-labelledby="poster-title">
+        <p class="kicker">개발판 리허설 노트</p>
+        <h1 id="poster-title"><span>유아의 공방,</span><span>방송 전 리허설</span></h1>
+        <p class="intro">말을 걸면 먼저 듣고, 조용해지면<br>미리 고른 주제로 말을 건넵니다.</p>
+        <ol class="cues" aria-label="리허설의 세 가지 입력">
+          <li><span aria-hidden="true">01</span><strong>진행자 마이크</strong><p>직접 켰을 때만 최대 5초</p></li>
+          <li><span aria-hidden="true">02</span><strong>시청자 질문</strong><p>연결 뒤 새로 들어온 질문</p></li>
+          <li><span aria-hidden="true">03</span><strong>조용한 순간</strong><p>미리 고른 주제로 한 문장</p></li>
+        </ol>
+        <figure class="draft">
+          <figcaption>가상 주제의 실제 모델 초안 · Qwen3 1.7B CPU · 말투 개정 전</figcaption>
+          <blockquote>“별빛이 들어오는 블록 도서관에 가면, 책들의 꽃이 흩리며 별처럼 빛나는 걸까?”</blockquote>
+        </figure>
+      </section>
+      <section class="profile-panel" aria-labelledby="profile-title">
+        <figure class="art">
+          <img src="../../ua-activity/ua-workshop-illustration.jpg" width="1800" height="1013" alt="따뜻한 조명의 공방에서 백발과 빨간 리본을 한 유아가 블록 모형을 조립하고 있습니다.">
+          <figcaption><strong>블록 모형을 조립하는 유아</strong><span>사용자 제공 공방 일러스트</span></figcaption>
+        </figure>
+        <div class="profile">
+          <div>
+            <h2 id="profile-title">유아 <span>U.A.</span></h2>
+            <p>대한민국 · 마인크래프트 플레이어형 AI<br>17세 여고생처럼 보이는 중성 AI</p>
+          </div>
+          <p class="measure"><strong>154cm</strong> · 게임에선 <strong>1.8m</strong>라고 주장<br>빨간 리본의 기능은 아직 비밀</p>
+        </div>
+      </section>
+    </div>
+    <footer class="folio"><span>공개는 수동 승인부터</span>에이전트마다 모델 선택</footer>
+  </main>
+</body>
+</html>

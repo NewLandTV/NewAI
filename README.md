@@ -2,11 +2,17 @@
 
 [2023년 시연 영상: 디스코드 챗봇 제작 (오늘의 개발노트 p.340)](https://www.youtube.com/watch?v=0cbJv22SdaA)
 
-NewAI는 내 컴퓨터의 모델로 답하는 디스코드 봇이에요. 설치와 모델 다운로드가 끝나면 텍스트 생성·음성 인식·음성 합성에 외부 AI 서비스나 키가 필요 없어요. 디스코드에 접속할 때는 인터넷과 봇 토큰이 필요해요.
+NewAI는 내 컴퓨터의 모델로 답하는 디스코드 봇이자, 유아에게 질문하고 다른 프로그램에 연결할 수 있는 작업대예요. 기본 로컬 모델은 설치를 마치면 답변과 음성에 외부 AI 서비스나 키가 필요 없어요. 디스코드에 접속할 때는 인터넷과 봇 토큰이 필요해요.
 
 **기본값은 [일상 대화 검색 모델](docs/daily-model.md) 그대로예요.** 새로운 문맥 생성과 음성은 아래처럼 직접 켤 수 있어요. [출처·평가·학습 재현 보고서](docs/context-voice.md)에는 두 모델의 실제 응답과 실패 사례를 함께 실었어요.
 
-## v1.4.0-dev · 멀티 에이전트 작업대 (검토용)
+## v1.5.0-dev · 모델 연결과 방송 진행 (검토용)
+
+**처음이라면 [유아의 첫 대화 퀘스트](docs/wiki/NewAI/Quick-Start.md)부터** 시작하세요. 다음으로 [모델 교체·CUDA·방송 안내](docs/wiki/NewAI/Home.md)를 고르거나, [Ai-project 입문 안내](docs/wiki/Ai-project/Home.md)에서 기존 콘솔과 연결할 수 있어요. [전체 문서실](docs/wiki/README.md)은 GitHub Wiki에 옮기기 전 검토용 Markdown이에요.
+
+[유아의 공식 설정](ua-activity/ua-character-profile.md) · [공방 인포그래픽과 실제 비공개 리허설](docs/v1.5-report.md) · [기존 사용 안내의 새 위치](docs/v1.5-workbench.md). 기본 화면과 기본 모델은 그대로예요. 외부 제공자는 별도로 허용한 연결에서만 사용해요.
+
+## v1.4.0-dev · 멀티 에이전트 작업대
 
 [새 작업대 사용 안내](docs/workbench.md) · [성능 비교와 원본 측정값](docs/workbench-benchmark.md). 작업대에서 Python·Node.js 위치를 확인하고, 여러 에이전트를 만들어 디스코드·Ai-project·방송에 각각 연결할 수 있어요. 새 작업대 변경은 별도 검토용이며 이전 GitHub 출시판을 바꾸지 않아요.
 
@@ -63,7 +69,7 @@ npm start
 
 ## 유아(U.A.) 리허설과 Ai-project 연동
 
-유아는 블록 세계에서 집을 짓고 방송을 연습하는 캐릭터예요. 기존 `daily`와 `context` 모드는 그대로 두고, 유아가 필요할 때만 선택해요. 먼저 로컬에서 한 줄 물어볼 수 있어요.
+[유아](ua-activity/ua-character-profile.md)는 블록 세계에서 집을 짓고 방송을 연습하는 마인크래프트 플레이어형 AI예요. 기존 `daily`와 `context` 모드는 그대로 두고, 유아가 필요할 때만 선택해요. 먼저 로컬에서 한 줄 물어볼 수 있어요.
 
 ```sh
 npm ci

@@ -21,7 +21,7 @@ jobs:
       - name: Install Discord and local runtime dependencies
         run: npm ci --no-audit --no-fund
       - name: Check context isolation and receive/decode logic
-        run: node --test test/context-voice.test.js test/diagnostics.test.js test/workbench.test.js
+        run: node --test test/context-voice.test.js test/diagnostics.test.js test/workbench.test.js test/providers.test.js
       - name: Check training and speech module syntax
         run: python3 -m compileall -q model integrations
       - name: Check UA installation, broadcast gates, and mock VTube Studio motion
@@ -81,7 +81,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test test/context-voice.test.js test/diagnostics.test.js test/workbench.test.js
+          node --test test/context-voice.test.js test/diagnostics.test.js test/workbench.test.js test/providers.test.js
       - name: Check the offline setup and integration tests on Windows
         run: python -m unittest discover -s test -p 'test_ua*.py'
       - name: Verify the Windows job wrapper returns child exit codes

@@ -61,7 +61,7 @@ class BufferedCaptionClock:
 
 
 class Player:
-    def __init__(self, ffplay):
+    def __init__(self, ffplay, *, cancel=None):
         self.ffplay = ffplay
         self.proc = None
         self.reader = None
@@ -72,6 +72,21 @@ class Player:
         self.clock_lock = Lock()
         self.stop_estimate = Event()
         self.clock_thread = None
+        self.cancel = cancel
+        self.closed = Event()
+
+    def check_cancel(self):
+        if self.cancel is not None and self.cancel.is_set():
+            raise InterruptedError()
+
+    def interrupt(self):
+        while not self.closed.wait(.04):
+            if self.cancel.is_set():
+                try:
+                    self.proc.kill()
+                except OSError:
+                    pass
+                return
 
     def options(self):
         return []
@@ -122,8 +137,11 @@ class Player:
                 '-ar', '48000', '-ac', '2', '-i', 'pipe:0']
 
     def start(self):
+        self.check_cancel()
         self.proc = subprocess.Popen(self.command(), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.PIPE, env=self.environment())
+        if self.cancel is not None:
+            Thread(target=self.interrupt, daemon=True).start()
         self.reader = Thread(target=self.read_status, daemon=True)
         self.reader.start()
         if self.estimate is not None:
@@ -142,6 +160,7 @@ class Player:
                 self.caption_clock.deliver(len(block), monotonic())
 
     def write_pcm(self, pcm):
+        self.check_cancel()
         self.proc.stdin.write(pcm)
         self.proc.stdin.flush()
 
@@ -149,10 +168,12 @@ class Player:
         self.proc.stdin.close()
         code = self.proc.wait(timeout=45)
         self.reader.join(timeout=1)
+        self.check_cancel()
         if code or self.audio_error:
             raise RuntimeError('로컬 오디오 재생 장치를 열 수 없어요.')
 
     def stop(self):
+        self.closed.set()
         self.stop_estimate.set()
         if self.proc is not None and self.proc.poll() is None:
             self.proc.kill()
@@ -321,7 +342,7 @@ def _next_with_reserve(future, elapsed, first, second, pcm):
             pass
 
 
-def play_approved(answer, synth, player, *, parallel=None, motion=None, caption=None, approved_at=None):
+def play_approved(answer, synth, player, *, parallel=None, motion=None, caption=None, approved_at=None, cancel=None):
     started = approved_at if approved_at is not None else monotonic()
     chunks = speech_chunks(answer)
     if not chunks:
@@ -343,7 +364,11 @@ def play_approved(answer, synth, player, *, parallel=None, motion=None, caption=
                     future = pool.submit(parallel, chunks[1])
                 synthesis_started = monotonic()
                 for index, chunk in enumerate(chunks):
+                    if cancel is not None and cancel.is_set():
+                        raise InterruptedError()
                     pcm = future.result() if index == 1 and future is not None else synth(chunk)
+                    if cancel is not None and cancel.is_set():
+                        raise InterruptedError()
                     if not pcm or len(pcm) % 4:
                         raise RuntimeError('말할 수 있는 음성을 만들지 못했어요.')
                     if index == 0:

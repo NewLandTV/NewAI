@@ -1,6 +1,6 @@
 # 유아(U.A.) · Ai-project 선택 모듈
 
-새 멀티 에이전트 작업대에서는 **Ai-project → Ai-project에 선택 모듈 추가**를 누른 뒤 `/run newai_workbench`를 써요. 에이전트 탭에서 공통 처리가 켜져 있어야 해요. [새 작업대 안내](../../docs/workbench.md)에 연결·변경·초기화 방법이 있어요. 아래는 기존 유아 명령을 위한 안내예요.
+[Ai-project 입문 안내](../../docs/wiki/Ai-project/Home.md) · **[NewAI 연결 퀘스트](../../docs/wiki/Ai-project/NewAI-Integration.md)**. v1.5 검토판은 준비부터 첫 답까지 이 퀘스트를 따라가세요. 새 멀티 에이전트 작업대에서는 **Ai-project → Ai-project에 선택 모듈 추가**를 누른 뒤 `/run newai_workbench`를 써요. 아래는 기존 유아 명령과 출력 장비를 위한 참고 자료예요.
 
 디스코드와 방송에 Ai-project는 필요하지 않아요. 같이 쓰려면 [Windows 설치 및 장비 점검 안내](../../docs/install-v1.3-dev.md)를 따라 작업대를 열고 **선택 연동 → Ai-project 폴더 선택 → Ai-project에 선택 모듈 추가**를 누르세요. 모듈은 `src/commands/newai_ua_dev_v13/`에만 들어가며 Studio 화면, `commands.ini`, 기존 방송 코드와 이전 명령은 바꾸지 않아요.
 
