@@ -4,7 +4,7 @@ from copy import deepcopy
 from pathlib import Path
 import re
 import textwrap
-from time import monotonic
+from time import perf_counter
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import Qt, QTimer
@@ -62,7 +62,7 @@ class SignalBoard(QFrame):
         previous, stamp, elapsed = self.turn[key]
         if previous == state and stamp is not None:
             return
-        now = monotonic()
+        now = perf_counter()
         if state in ('waiting', 'processing'):
             if stamp is not None:
                 elapsed += now - stamp
@@ -78,7 +78,7 @@ class SignalBoard(QFrame):
         self.render()
 
     def render(self):
-        now = monotonic()
+        now = perf_counter()
         running = False
         for key, (state, stamp, elapsed) in self.turn.items():
             _, status, time = self.cells[key]

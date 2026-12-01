@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QApplication
 from ua_config import ConfigFile
 from ua_model_panel import TEST_QUESTION
 from ua_scene import EXAMPLE, EXAMPLE_QUESTION, save_scene
+from ua_scene_panel import SignalBoard
 from ua_studio import create_panel
 from ua_studio_smoke import wait_for
 from workbench_client import WorkbenchError
@@ -111,6 +112,26 @@ class Backend:
                 'stt': FAKE_SPEECH, 'tts': base64.b64encode(PCM).decode()}[operation]
 
 
+def signal_clock_check():
+    # An instant fixture can start and finish within a single Windows clock tick.
+    with patch('ua_scene_panel.perf_counter', return_value=20.0) as clock:
+        board = SignalBoard()
+        board.begin('text', {'model', 'display'})
+        board.mark('model', 'waiting')
+        clock.return_value += .125
+        board.mark('model', 'processing')
+        clock.return_value += .125
+        board.render()
+        assert board.cells['model'][2].text() == '250 ms'
+        clock.return_value += .25
+        board.mark('model', 'done')
+        assert board.turn['model'] == ('done', None, .5)
+        assert board.cells['model'][2].text() == '500 ms'
+        board.mark('display', 'processing')
+        board.mark('display', 'done')
+        assert board.cells['display'][2].text() == '< 1 ms' and not board.timer.isActive()
+
+
 def audio_clock_check(app):
     """The actual Qt device runner releases the microphone while the GUI is blocked."""
     from ua_scene_audio import MIC_SECONDS, SceneAudio
@@ -170,6 +191,7 @@ def audio_clock_check(app):
 
 def main():
     app = QApplication([])
+    signal_clock_check()
     backend = Backend()
     screen = os.environ.get('NEWAI_SMD_SCREEN')
     with TemporaryDirectory() as directory:
@@ -283,7 +305,7 @@ def main():
                 scene.retry_button.click()
                 assert wait_for(app, lambda: bool(scene.answer))
                 assert scene.board.turn['display'][0] == 'done' and scene.audio.plays == 0
-                assert scene.board.turn['model'][2] > 0 and scene.board.turn['speaker'][0] == 'off'
+                assert scene.board.turn['model'][0] == 'done' and scene.board.turn['speaker'][0] == 'off'
                 assert backend.calls[-1][1]['scene'] == EXAMPLE['virtual']['description']
                 assert backend.calls[-1][1]['prompt'] == '비공개 시험 질문'
                 assert wait_for(app, lambda: shown_inside(scene.output, scene.scroll.viewport()))
