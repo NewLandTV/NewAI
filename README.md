@@ -6,11 +6,17 @@ NewAI는 내 컴퓨터의 모델로 답하는 디스코드 봇이자, 유아에�
 
 **기본값은 [일상 대화 검색 모델](docs/daily-model.md) 그대로예요.** 새로운 문맥 생성과 음성은 아래처럼 직접 켤 수 있어요. [출처·평가·학습 재현 보고서](docs/context-voice.md)에는 두 모델의 실제 응답과 실패 사례를 함께 실었어요.
 
-## v1.5.0-dev · 모델 연결과 방송 진행 (검토용)
+## v1.6.0 · 모델 연결과 비공개 SMD 장면
 
-**처음이라면 [유아의 첫 대화 퀘스트](docs/wiki/NewAI/Quick-Start.md)부터** 시작하세요. 다음으로 [모델 교체·CUDA·방송 안내](docs/wiki/NewAI/Home.md)를 고르거나, [Ai-project 입문 안내](docs/wiki/Ai-project/Home.md)에서 기존 콘솔과 연결할 수 있어요. [전체 문서실](docs/wiki/README.md)은 GitHub Wiki에 옮기기 전 검토용 Markdown이에요.
+`NewAI.cmd`의 **모델 연결**에서 OpenAI API, Gemini API, Ollama, 같은 PC의 OpenAI 호환 모델을 등록하고 목록과 답변을 각각 시험할 수 있어요. **SMD 장면**에서는 ‘유아의 공방’ 같은 가상 상황과 입출력 구성을 묶어 저장하고, 질문이 답이 되는 과정을 화면에서 따라갈 수 있어요. 대화나 녹음은 장면 파일에 남기지 않아요.
 
-[유아의 공식 설정](ua-activity/ua-character-profile.md) · [공방 인포그래픽과 실제 비공개 리허설](docs/v1.5-report.md) · [기존 사용 안내의 새 위치](docs/v1.5-workbench.md). 기본 화면과 기본 모델은 그대로예요. 외부 제공자는 별도로 허용한 연결에서만 사용해요.
+[Windows ZIP 받기](https://github.com/NewLandTV/NewAI/releases/tag/v1.6.0) · [첫 실행](docs/wiki/NewAI/Quick-Start.md) · [SMD 처음 써 보기](docs/wiki/NewAI/SMD-Scenes.md) · [v1.6.0 검증 보고서](docs/v1.6-report.md)
+
+**SMD는 모델이 아니에요.** 2022년 노트의 가상 판단·데이터 읽기·행동 제어 구상에서 출발한 NewAI의 설계 단위예요. v1.6.0은 장면 설정과 한 번의 입출력만 다뤄요. 원본의 병합, 3층 구조, Header 4분할, ABCD·ADBC는 구현하지 않았어요. [SMD와 기존 모델 한눈에 보기](docs/wiki/NewAI/SMD-and-Models.md) · [2022년 원자료·해석·재구성 구분](docs/smd-definition.md) · [UA·daily 재학습과 한국어 Transformer 연구](docs/research/smd-korean-transformer.md)
+
+## v1.5.0-dev · 모델 제공자와 방송 진행 사전 테스트
+
+[Windows ZIP 받기](https://github.com/NewLandTV/NewAI/releases/tag/v1.5.0-dev) · [유아의 공식 설정](ua-activity/ua-character-profile.md) · [비공개 리허설과 측정 보고서](docs/v1.5-report.md) · [v1.5 사용 안내](docs/v1.5-workbench.md). 이 출시에는 SMD 장면이 들어 있지 않아요.
 
 ## v1.4.0-dev · 멀티 에이전트 작업대
 

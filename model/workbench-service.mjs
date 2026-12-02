@@ -2,8 +2,10 @@ import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { access, readFile, mkdir, writeFile, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
 import { openModel, modelPath } from './gguf-context.mjs';
-import { endpointModel, fault, selection } from './providers.mjs';
+import { endpointModel, fault, providerSpec, selection } from './providers.mjs';
 import runtime from '../local-model.js';
 
 const { LocalSpeech } = runtime;
@@ -28,7 +30,7 @@ export async function loadBuiltin(preset, device) {
     return openModel(path, { agentProfiles: true, device });
 }
 
-export function core(config, { load = loadBuiltin, connect = endpointModel,
+export function core(config, { load = loadBuiltin, connect = endpointModel, credentials = {},
     speechFactory = () => new LocalSpeech(), observe = () => {}, deviceStatus = () => {} } = {}) {
     const agents = new Map([['ua', { ...ua, preset: config.preset, model: config.ua_model }], ...config.agents.map(agent => [agent.id, agent])]);
     const modelLane = lane(), speechLane = lane();
@@ -38,7 +40,7 @@ export function core(config, { load = loadBuiltin, connect = endpointModel,
         model = presetKey = fallback = undefined;
         if (previous) await previous.close();
     }
-    async function builtin(spec, signal) {
+    async function builtin(spec, signal, quiet) {
         const key = JSON.stringify([spec.id, spec.device, spec.cpu_fallback]);
         if (key !== presetKey) {
             await unload();
@@ -48,7 +50,7 @@ export function core(config, { load = loadBuiltin, connect = endpointModel,
                 if (!spec.cpu_fallback || !cudaErrors.has(error.code)) throw error;
                 model = await load(spec.id, 'cpu');
                 fallback = error.code;
-                deviceStatus({ device: 'cpu', fallback });
+                if (!quiet) deviceStatus({ device: 'cpu', fallback });
             }
             presetKey = key;
         }
@@ -62,15 +64,21 @@ export function core(config, { load = loadBuiltin, connect = endpointModel,
     }
     return {
         async run(op, input) {
-            const agent = resolve(input);
+            // Scene turns use their own snapshot; they never change a running integration's agent, model or history.
+            const isolated = input.client === 'smd';
+            const agent = isolated ? { ...ua, preset: config.preset, model: input.model } : resolve(input);
             if (['ready', 'answer', 'catalog'].includes(op)) return modelLane(async () => {
                 if (input.signal?.aborted) throw fault('CANCELLED');
-                const spec = selection(config, agent);
+                input.onStart?.();
+                const name = input.model?.provider ?? 'builtin';
+                const settings = isolated ? { providers: { [name]: input.connection } } : config;
+                const spec = isolated && op === 'catalog' ? providerSpec(settings, name) : selection(settings, agent);
                 const local = spec.type === 'builtin';
-                const target = local ? undefined : connect(spec);
+                const credential = isolated ? input.model_key ?? null : Object.hasOwn(credentials, spec.name) ? credentials[spec.name] : undefined;
+                const target = local ? undefined : connect(spec, { credential });
                 if (op === 'catalog') return { provider: spec.name, model: spec.id, remote: !local && !spec.local,
                     ids: local ? ['fast', 'balanced', 'quality'] : await target.catalog(input.signal) };
-                const key = local ? await builtin(spec, input.signal) : undefined;
+                const key = local ? await builtin(spec, input.signal, isolated) : undefined;
                 if (input.signal?.aborted) throw fault('CANCELLED');
                 const status = () => ({ provider: spec.name, model: spec.id, remote: !local && !spec.local,
                     ...(local && { requested: spec.device, device: model.device ?? (fallback ? 'cpu' : spec.device),
@@ -78,9 +86,10 @@ export function core(config, { load = loadBuiltin, connect = endpointModel,
                 if (op === 'ready') return { persona: agent.id === 'ua' ? 'ua' : 'context', ...status(),
                     ...(local ? {} : { catalog: await target.ready(input.signal) }) };
                 const broadcast = input.client === 'broadcast';
-                const request = { prompt: input.prompt, signal: input.signal, history: broadcast ? [] : input.history,
+                const request = { prompt: input.prompt, signal: input.signal, history: broadcast || isolated ? [] : input.history,
                     voice: agent.voice && input.voice === true, broadcast: broadcast ? input.broadcast : undefined,
                     source: broadcast ? input.source : undefined,
+                    ...(isolated && { privateScene: true, scene: typeof input.scene === 'string' ? input.scene.slice(0, 360) : '' }),
                     agentPersona: agent.id === 'ua' ? 'dev' : false,
                     instructions: agent.id === 'ua' ? '' : `${agent.name}. ${agent.instructions}` };
                 let output;
@@ -91,12 +100,13 @@ export function core(config, { load = loadBuiltin, connect = endpointModel,
                     model = await load(spec.id, 'cpu');
                     presetKey = key;
                     fallback = error.code;
-                    deviceStatus(status());
+                    if (!isolated) deviceStatus(status());
                     if (input.signal?.aborted) throw fault('CANCELLED');
                     output = await model.answer(request);
                 }
                 if (input.signal?.aborted) throw fault('CANCELLED');
                 if (output.timed_out) throw fault('TIMEOUT');
+                if (isolated) return { text: output.text, generated: !output.guarded, ...status() };
                 if (Number.isInteger(output.generation_ms)) observe(output.generation_ms, status());
                 return output.text;
             });
@@ -104,6 +114,7 @@ export function core(config, { load = loadBuiltin, connect = endpointModel,
             if (!['warm', 'stt', 'tts'].includes(op)) throw fault('INVALID');
             return speechLane(async () => {
                 if (input.signal?.aborted) throw fault('CANCELLED');
+                input.onStart?.();
                 try {
                     speech ??= speechFactory();
                     if (op === 'warm') {
@@ -111,11 +122,17 @@ export function core(config, { load = loadBuiltin, connect = endpointModel,
                         warmed = true;
                         return true;
                     }
-                    if (op === 'tts' && typeof input.text === 'string' && input.text.length <= 200)
-                        return (await speech.synth(input.text)).toString('base64');
+                    if (op === 'tts' && typeof input.text === 'string' && input.text.length <= 200) {
+                        const pcm = await speech.synth(input.text);
+                        if (input.signal?.aborted) throw fault('CANCELLED');
+                        return pcm.toString('base64');
+                    }
                     if (op === 'stt' && typeof input.pcm === 'string' && input.pcm.length <= 3_072_004 &&
-                        input.pcm.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(input.pcm))
-                        return speech.transcript(Buffer.from(input.pcm, 'base64'));
+                        input.pcm.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(input.pcm)) {
+                        const transcript = await speech.transcript(Buffer.from(input.pcm, 'base64'));
+                        if (input.signal?.aborted) throw fault('CANCELLED');
+                        return transcript;
+                    }
                     throw fault('INVALID');
                 } catch (error) {
                     if (speech?.closed) { speech = undefined; warmed = false; }
@@ -145,22 +162,36 @@ export function listener(engine, key) {
             return send(413, { error: 'INVALID' });
         const cancel = new AbortController();
         res.on('close', () => { if (!res.writableEnded) cancel.abort(); });
+        let streaming = false;
+        const finish = (status, payload) => {
+            if (cancel.signal.aborted) return;
+            if (streaming) res.end(`${JSON.stringify(payload)}\n`);
+            else send(status, payload);
+        };
         try {
             const body = [];
             for await (const chunk of req) body.push(chunk);
             const input = JSON.parse(Buffer.concat(body));
             if (typeof input !== 'object' || !input || Array.isArray(input)) throw fault('INVALID');
             input.signal = cancel.signal;
+            delete input.onStart; // Only the listener supplies callbacks, not request bodies.
+            if (input.client === 'smd' && input.progress === true) {
+                res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', Connection: 'close' });
+                res.flushHeaders();
+                streaming = true;
+                input.onStart = () => res.write('{"state":"processing"}\n');
+            }
             const value = await engine.run(req.url.slice(1), input);
-            if (!cancel.signal.aborted) send(200, { value });
+            finish(200, { value });
         } catch (error) {
-            if (!cancel.signal.aborted) send(400, { error: known.has(error.code) ? error.code : 'MODEL_GENERATION' });
+            finish(400, { error: known.has(error.code) ? error.code : 'MODEL_GENERATION' });
         }
     }).on('clientError', (_, socket) => socket.destroy());
 }
 
-async function main(configPath, ticketPath) {
-    const engine = core(JSON.parse(await readFile(configPath, 'utf8')), {
+async function main(config, ticketPath, credentials) {
+    const engine = core(config, {
+        credentials,
         observe: (ms, { device, fallback }) => {
             if (process.env.NEWAI_LOG === 'debug') console.log(`NEWAI_MODEL_MS ${ms}\nNEWAI_MODEL_DEVICE ${device || 'provider'} ${fallback || '-'}`);
         },
@@ -187,6 +218,18 @@ async function main(configPath, ticketPath) {
     process.on('SIGTERM', end);
     process.stdin.resume();
     process.stdin.on('end', end); // Parent workbench owns the service's lifetime.
+    if (process.stdin.readableEnded) await end();
 }
 
-if (process.argv[2] === '--serve') main(process.argv[3], process.argv[4]).catch(() => process.exit(1));
+async function serve(command, path, ticket) {
+    if (command === '--serve') return main(JSON.parse(await readFile(path, 'utf8')), ticket);
+    // The owner's process supplies a one-time validated snapshot and any session keys over stdin, not on disk.
+    const lines = createInterface({ input: process.stdin, terminal: false });
+    const [line] = await Promise.race([once(lines, 'line'), once(lines, 'close').then(() => [])]);
+    lines.close();
+    if (!line || line.length > 262_144 || process.stdin.readableEnded) throw fault('INVALID');
+    const { config, credentials } = JSON.parse(line);
+    return main(config, path, credentials);
+}
+
+if (['--serve', '--serve-stdin'].includes(process.argv[2])) serve(...process.argv.slice(2)).catch(() => process.exit(1));

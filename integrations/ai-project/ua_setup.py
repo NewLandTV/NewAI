@@ -28,10 +28,15 @@ DEFAULTS = {'preset': 'quality', 'ai_project': '', 'obs': False, 'obs_port': '44
 SECRETS = {'obs': 'NEWAI_OBS_PASSWORD', 'discord': 'DISCORD_BOT_TOKEN'}
 MODEL_KEY = r'NEWAI_MODEL_KEY_[A-Z0-9_]{1,48}'
 PROVIDER_ID = r'[a-z][a-z0-9_-]{0,31}'
+MODEL_ID = r'[\w.][\w./:@-]{0,159}'
+OFFICIAL = {'openai': 'https://api.openai.com/v1', 'gemini': 'https://generativelanguage.googleapis.com/v1beta'}
+PROVIDER_FIELDS = {'type': (str, r'ollama|openai-compatible|openai|gemini'),
+                   'url': (str, r'https?://[\w.:\[\]-]+(?:/[\w./-]*)?'), 'label': (str, r'[^\x00-\x1f\x7f]{1,48}'),
+                   'key_env': (str, MODEL_KEY), 'allow_remote': (bool, None), 'skip_catalog': (bool, None)}
 
 
 def model_settings(value):
-    fields = {'provider': (str, PROVIDER_ID), 'id': (str, r'[\w.][\w./:@-]{0,159}'),
+    fields = {'provider': (str, PROVIDER_ID), 'id': (str, MODEL_ID),
               'device': (str, r'cpu|cuda'), 'cpu_fallback': (bool, None)}
     if not isinstance(value, dict) or not value.keys() <= fields.keys():
         return {'provider': None}
@@ -44,16 +49,14 @@ def model_settings(value):
 
 def provider_settings(providers):
     result = {}
-    fields = {'type': (str, r'ollama|openai-compatible'), 'url': (str, r'https?://[\w.:\[\]-]+(?:/[\w./-]*)?'),
-              'key_env': (str, MODEL_KEY), 'allow_remote': (bool, None), 'skip_catalog': (bool, None)}
     for name, entry in list(providers.items())[:24]:
         if not re.fullmatch(PROVIDER_ID, name) or name == 'builtin':
             continue
         result[name] = {}
-        if not isinstance(entry, dict) or not entry.keys() <= fields.keys():
+        if not isinstance(entry, dict) or not entry.keys() <= PROVIDER_FIELDS.keys():
             continue
-        if not all(type(val) is fields[key][0] and (not fields[key][1] or
-                   (len(val) <= 300 and re.fullmatch(fields[key][1], val, re.ASCII))) for key, val in entry.items()):
+        if not all(type(val) is PROVIDER_FIELDS[key][0] and (not PROVIDER_FIELDS[key][1] or
+                   (len(val) <= 300 and re.fullmatch(PROVIDER_FIELDS[key][1], val, re.ASCII))) for key, val in entry.items()):
             continue
         result[name] = dict(entry)
     return result
@@ -101,20 +104,27 @@ def normalize(saved):
 
 
 def write_config(config, path=CONFIG):
+    write_json(normalize(config), path)
+
+
+def write_json(payload, path, *, before_replace=None):
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = normalize(config)
-    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as file:
+    content = (json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + '\n').encode('utf-8')
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
         tmp = Path(file.name)
         try:
-            json.dump(payload, file, ensure_ascii=False, indent=2)
+            file.write(content)
         except BaseException:
             file.close()
             tmp.unlink(missing_ok=True)
             raise
     try:
+        if before_replace is not None:
+            before_replace()
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
+    return content
 
 
 def vault():
@@ -128,7 +138,10 @@ def vault():
 
 
 def credential(kind, *, value=None, remove=False):
-    name = SECRETS[kind]
+    return vault_entry(SECRETS[kind], value=value, remove=remove)
+
+
+def vault_entry(name, *, value=None, remove=False):
     service = 'NewLandTV NewAI dev'
     try:
         store = vault()
@@ -208,7 +221,7 @@ def available_python(selected=''):
     return python
 
 
-def prepare_steps(config, *, root=ROOT):
+def prepare_steps(config, *, root=ROOT, scene_presets=None, scene_voice=False):
     node = available_node(config.get('node', ''))
     python = available_python(config.get('python', ''))
     venv = runtime_python(root, config.get('python', ''))
@@ -228,9 +241,9 @@ def prepare_steps(config, *, root=ROOT):
     yield '연결 도구 설치', [str(venv), '-m', 'pip', 'install', '-r', str(requirements)]
     yield '언어 실행 도구 설치', [*npm, 'ci', '--no-fund', '--no-audit']
     download = [str(venv), str(root / 'model/fetch_runtime.py')]
-    for preset in builtin_presets(config):
+    for preset in builtin_presets(config) if scene_presets is None else scene_presets:
         yield f'{PRESETS[preset]["label"]} 다운로드 및 확인', [*download, PRESETS[preset]['pack']]
-    if config['voice'] or config['discord_voice']:
+    if scene_voice if scene_presets is not None else (config['voice'] or config['discord_voice']):
         yield '음성 실행 도구 설치', [str(venv), '-m', 'pip', 'install', '-r', str(root / 'model/requirements-voice.txt')]
         yield '음성 모델 다운로드 및 확인', [*download, 'voice']
     yield '설치 도구 호환성 확인', [str(venv), '-m', 'pip', 'check']

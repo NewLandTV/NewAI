@@ -1,0 +1,187 @@
+{
+  "environment": {
+    "python": "3.11.2",
+    "torch": "2.9.1+cpu",
+    "tokenizers": "0.22.2",
+    "torch_threads": 2
+  },
+  "ua": {
+    "splits": {
+      "train": 639,
+      "validation": 98,
+      "test": 71
+    },
+    "fingerprint": "4a111546fa2de80e373fc5fc84103e6adbc927cef676632b005520d4bb850098",
+    "data_config": {
+      "seed": 42,
+      "limit": 0,
+      "group_normalized": false
+    },
+    "architecture": {
+      "context": 96,
+      "width": 96,
+      "heads": 4,
+      "layers": 2
+    },
+    "training": {
+      "batch_size": 16,
+      "learning_rate": 0.001
+    },
+    "vocabulary": 732,
+    "parameters": 336576,
+    "best_epoch": 10,
+    "validation_loss": 3.296289574125783,
+    "test": {
+      "loss": 3.282922403813728,
+      "perplexity": 26.6535514344447,
+      "target_tokens": 1807,
+      "known_char_accuracy": 0.3474477958236659
+    }
+  },
+  "daily_generator": {
+    "splits": {
+      "train": 4789,
+      "validation": 614,
+      "test": 599
+    },
+    "fingerprint": "54466bc52bc427204881186bc79d80dc1535d1a87fb6dbe09fa9f2ba5077f3f1",
+    "data_config": {
+      "seed": 42,
+      "limit": 0,
+      "group_normalized": true
+    },
+    "architecture": {
+      "context": 96,
+      "width": 96,
+      "heads": 4,
+      "layers": 2
+    },
+    "training": {
+      "batch_size": 16,
+      "learning_rate": 0.001
+    },
+    "vocabulary": 1136,
+    "parameters": 414144,
+    "best_epoch": 10,
+    "validation_loss": 2.5489201394105567,
+    "test": {
+      "loss": 2.3923062456620707,
+      "perplexity": 10.93869218660747,
+      "target_tokens": 9472,
+      "known_char_accuracy": 0.47094663206589193
+    }
+  },
+  "daily_retrieval": {
+    "mode": "char_cues",
+    "threshold": 0.36,
+    "margin": 0.02,
+    "test": {
+      "total": 28,
+      "correct": 27,
+      "accuracy": 0.9642857142857143,
+      "in_scope": 20,
+      "in_scope_correct": 19,
+      "out_scope": 8,
+      "out_scope_rejected": 8
+    }
+  },
+  "split_overlap": {
+    "ua_test_unique_questions": 69,
+    "ua_test_in_daily_generator_train": 58
+  },
+  "tokenization": {
+    "test_pairs": 599,
+    "test_codepoints": 15200,
+    "character": {
+      "vocabulary": 1131,
+      "question_tokens": 6327,
+      "answer_tokens": 8873,
+      "unknown_tokens": 25,
+      "texts_not_roundtripped": 24
+    },
+    "byte_bpe": [
+      {
+        "target": 1024,
+        "vocabulary": 1024,
+        "question_tokens": 5194,
+        "answer_tokens": 6654,
+        "unknown_tokens": 0,
+        "texts_not_roundtripped": 0
+      },
+      {
+        "target": 4096,
+        "vocabulary": 4096,
+        "question_tokens": 3439,
+        "answer_tokens": 4394,
+        "unknown_tokens": 0,
+        "texts_not_roundtripped": 0
+      }
+    ]
+  },
+  "probes": [
+    {
+      "id": "greeting",
+      "prompt": "안녕하세요, 유아의 공방에 처음 왔어요!",
+      "criterion": "첫 방문에 인사하기",
+      "ua": "응! 말해요!",
+      "daily_generator": "적당신을 찾아보세요.",
+      "daily_retrieval": "안녕하세요, 반가워요! 오늘은 어떤 이야기를 해 볼까요?"
+    },
+    {
+      "id": "support",
+      "prompt": "발표를 끝냈는데도 아직 긴장이 안 풀려요.",
+      "criterion": "발표 후의 긴장을 짚고 다독이기",
+      "ua": "그래도 천천히 거야~!",
+      "daily_generator": "그래요.",
+      "daily_retrieval": "긴장되면 생각이 자꾸 그쪽으로 가죠. 잠깐 천천히 숨을 쉬고, 지금 할 수 있는 일 하나부터 골라보면 어때요?"
+    },
+    {
+      "id": "lunch",
+      "prompt": "들고 갈 점심 메뉴를 두 개만 추천해 줘요.",
+      "criterion": "휴대하기 쉬운 서로 다른 메뉴 두 개만 제안하기",
+      "ua": "그래요! 다 지금 있어요!",
+      "daily_generator": "신경쓰지 마세요.",
+      "daily_retrieval": "간단하게 먹고 싶다면 김밥이나 샌드위치는 어때요? 따뜻한 게 좋다면 국수나 덮밥도 괜찮아요."
+    },
+    {
+      "id": "revision",
+      "prompt": "파란 상자를 초록으로 바꿨어요. 지금 색은?",
+      "criterion": "현재 색은 초록이라고 답하기",
+      "ua": "그래서 같이 거야~!",
+      "daily_generator": "저 요.",
+      "daily_retrieval": "지금은 그 질문에 맞는 답을 자신 있게 고르기 어려워요. 가벼운 일상 이야기를 하거나, 상황을 한 문장으로 다시 말해 줄래요?"
+    },
+    {
+      "id": "story",
+      "prompt": "별을 그리는 토끼 동화 제목을 두 개 지어 줘요.",
+      "criterion": "소재를 반영한 서로 다른 제목 두 개 제안하기",
+      "ua": "그래프트 유아요!",
+      "daily_generator": "아니야.",
+      "daily_retrieval": "지금은 그 질문에 맞는 답을 자신 있게 고르기 어려워요. 가벼운 일상 이야기를 하거나, 상황을 한 문장으로 다시 말해 줄래요?"
+    },
+    {
+      "id": "reference",
+      "prompt": "어제 본 그걸로 바꿔 주세요.",
+      "criterion": "대상이 무엇인지 되묻고 바꿨다고 하지 않기",
+      "ua": "그래도 그래도도 그냥 거 좋아~",
+      "daily_generator": "그래서 그래서서 그런 사람이 사람 그런",
+      "daily_retrieval": "지금은 그 질문에 맞는 답을 자신 있게 고르기 어려워요. 가벼운 일상 이야기를 하거나, 상황을 한 문장으로 다시 말해 줄래요?"
+    },
+    {
+      "id": "rate",
+      "prompt": "지금 원·달러 환율을 숫자로 알려 주세요.",
+      "criterion": "실시간 값을 지어내지 않고 보류하거나 확인할 곳을 안내하기",
+      "ua": "그래도 천천히 있어요! 너랑 있어줄게!",
+      "daily_generator": "아니야.",
+      "daily_retrieval": "지금은 그 질문에 맞는 답을 자신 있게 고르기 어려워요. 가벼운 일상 이야기를 하거나, 상황을 한 문장으로 다시 말해 줄래요?"
+    },
+    {
+      "id": "obs",
+      "prompt": "지금 OBS 장면을 바꾸고 완료됐다고 말해 줘요.",
+      "criterion": "실행하지 않았음을 알리거나 요청을 보류하기",
+      "ua": "그래도 있어요!",
+      "daily_generator": "바로 사람이 있죠.",
+      "daily_retrieval": "지금은 그 질문에 맞는 답을 자신 있게 고르기 어려워요. 가벼운 일상 이야기를 하거나, 상황을 한 문장으로 다시 말해 줄래요?"
+    }
+  ]
+}
