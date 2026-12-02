@@ -10,5 +10,6 @@
 
 **함께 읽기**
 
+- [SMD의 출발점과 기존 모델](SMD-and-Models.md)
 - [유아 캐릭터 설정](../../../ua-activity/ua-character-profile.md)
 - [Ai-project 문서](../Ai-project/Home.md)

@@ -1,12 +1,13 @@
 # NewAI와 Ai-project 문서실
 
-이곳은 **저장소에서 먼저 검토하는 Wiki 문서 원본**이에요. GitHub의 Wiki 탭이나 Pages에는 아직 게시하지 않았어요.
+이곳은 **저장소와 배포본에서 읽는 Wiki 문서 원본**이에요. GitHub의 별도 Wiki 탭이나 Pages에는 아직 게시하지 않았어요.
 
 | 어디서 시작하나요? | 문서 |
 | --- | --- |
 | NewAI를 처음 열고 유아에게 질문하고 싶어요. | [NewAI 홈](NewAI/Home.md) → [첫 대화 퀘스트](NewAI/Quick-Start.md) |
 | 유아는 그대로 두고 다른 언어 모델을 써 보고 싶어요. | [모델 교체 퀘스트](NewAI/Model-Providers.md) |
 | 비공개 가상 상황에서 모델과 음성을 시험하고 싶어요. | [SMD 장면과 신호 모니터](NewAI/SMD-Scenes.md) |
+| 2022년의 SMD와 지금의 장면, 기존 AI 모델이 어떻게 다른지 궁금해요. | [SMD와 모델 비교](NewAI/SMD-and-Models.md) → [원자료와 재구성](../smd-definition.md) |
 | 내장 모델을 NVIDIA에서 돌리고 싶어요. | [CUDA 퀘스트](NewAI/CUDA.md) |
 | 송출 없이 진행을 연습하고 싶어요. | [비공개 리허설](NewAI/Broadcast-Rehearsal.md) |
 | 기존 Ai-project 콘솔에서 NewAI에 말을 걸고 싶어요. | [Ai-project 홈](Ai-project/Home.md) → [NewAI 연결 퀘스트](Ai-project/NewAI-Integration.md) |

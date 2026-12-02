@@ -7,8 +7,8 @@
 ## 준비물
 
 - **Windows x64 PC**, 설치와 첫 모델 다운로드에 쓸 인터넷, 모델과 실행 도구를 저장할 여유 공간이 필요해요. Python **3.11 64비트**, Node.js **24와 npm**이 필요하며 아래 단계에서 확인해요.
-- 이 안내는 **v1.6.0-dev** 소스를 기준으로 해요. ZIP으로 받았다면 쓰기 가능한 새 폴더에 모두 풀어 주세요. [v1.5.0-dev 출시판의 첫 실행 안내](https://github.com/NewLandTV/NewAI/blob/v1.5.0-dev/docs/wiki/NewAI/Quick-Start.md)는 따로 있어요. 그 출시판에는 **모델 연결**과 **SMD 장면** 탭이 없어요.
-- 이 안내는 Windows 화면을 기준으로 해요. 다른 운영체제에서 작업대를 직접 열려면 [기존 실행 안내](../../install-v1.3-dev.md)를 참고하세요. 그 안내의 이전 버전 ZIP이 아니라 이 검토판의 소스가 필요해요.
+- [v1.6.0 Windows ZIP](https://github.com/NewLandTV/NewAI/releases/tag/v1.6.0)을 쓰기 가능한 새 폴더에 모두 풀어 주세요. [v1.5.0-dev 출시판의 첫 실행 안내](https://github.com/NewLandTV/NewAI/blob/v1.5.0-dev/docs/wiki/NewAI/Quick-Start.md)는 따로 있어요. 그 출시판에는 **모델 연결**과 **SMD 장면** 탭이 없어요.
+- 이 안내는 Windows 화면을 기준으로 해요. 다른 운영체제에서 작업대를 직접 열려면 [기존 실행 안내](../../install-v1.3-dev.md)를 참고하세요. 그 안내의 이전 ZIP이 아니라 v1.6.0의 소스가 필요해요.
 
 ## 1. 실행 준비
 
