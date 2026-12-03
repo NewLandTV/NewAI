@@ -33,7 +33,11 @@ jobs:
         with:
           node-version: '24'
       - name: Prepare the desktop build dependencies
-        run: python -m pip install --only-binary=:all: -r integrations/ai-project/requirements-studio.txt -r integrations/ai-project/requirements-studio-audio.txt -r packaging/requirements.txt
+        run: >-
+          python -m pip install --only-binary=:all:
+          -r integrations/ai-project/requirements-studio.txt
+          -r integrations/ai-project/requirements-studio-audio.txt
+          -r packaging/requirements.txt
       - name: Check action policy and workbench interactions
         shell: bash
         run: |
