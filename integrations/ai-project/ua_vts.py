@@ -179,6 +179,30 @@ class VTS:
         self.request('InjectParameterData', {'mode': mode, 'parameterValues': parameters})
         return True
 
+    def action_catalog(self):
+        from ua_actions import HOTKEY, HOTKEY_TYPES, MODEL_ID
+
+        data = self.request('HotkeysInCurrentModel')
+        if data.get('modelLoaded') is False:
+            raise VTSIssue('vts_no_model')
+        model = data.get('modelID')
+        rows = data.get('availableHotkeys')
+        if data.get('modelLoaded') is not True or not isinstance(model, str) or not MODEL_ID.fullmatch(model) or not isinstance(rows, list):
+            raise VTSIssue('vts_protocol')
+        keys = {}
+        for row in rows[:200]:
+            if not isinstance(row, dict):
+                continue
+            id_, name, kind = (row.get(k) for k in ('hotkeyID', 'name', 'type'))
+            if (isinstance(kind, str) and kind in HOTKEY_TYPES and isinstance(id_, str) and HOTKEY.fullmatch(id_) and
+                    isinstance(name, str)):
+                keys[id_] = ' '.join(name.split())[:80] or '이름 없는 단축 동작'
+        return model, keys
+
+    def trigger(self, id_):
+        if self.request('HotkeyTrigger', {'hotkeyID': id_}).get('hotkeyID') != id_:
+            raise VTSIssue('vts_protocol')
+
     def test_motion(self, group):
         if not self.controls.intersection(GROUPS[group]):
             raise VTSIssue('vts_missing_input')
@@ -294,17 +318,107 @@ def console_status(code, _error_id=None):
     print(f'[움직임] {MESSAGES[code]}', flush=True)
 
 
+class ActionReactor:
+    """Runs on the same VTS socket owner as lips/idle, never on the chat or GUI thread."""
+    def __init__(self, queue, *, catalog=lambda *_: None, clock=monotonic):
+        self.queue, self.show_catalog, self.clock = queue, catalog, clock
+        self.refresh = Event()
+        self.model = self.action = None
+        self.started = self.due = self.next_catalog = 0.
+        self.snapshot = None
+
+    def connected(self, ready):
+        self.model = self.action = None
+        self.snapshot = None
+        self.queue.connection(False)
+        if ready:
+            self.refresh.set()
+        else:
+            self.show_catalog('', {}, False)
+
+    def catalog(self, vts):
+        model, keys = vts.action_catalog()
+        changed = self.model is not None and model != self.model
+        if changed:
+            self.action = None  # Do not send even a neutral frame to the wrong model.
+            vts.refresh()
+        self.model = model
+        self.next_catalog = self.clock() + (.4 if self.action else 2.)
+        self.queue.connection(True, changed=changed)
+        snapshot = model, keys, 'FaceAngleX' in vts.controls
+        if snapshot != self.snapshot:
+            self.snapshot = snapshot
+            self.show_catalog(*snapshot)
+        return model, keys
+
+    def tick(self, vts):
+        requested = self.refresh.is_set()
+        if requested or self.clock() >= self.next_catalog:
+            if requested:
+                self.refresh.clear()
+            self.catalog(vts)
+        now = self.clock()
+        if self.action is not None:
+            if not self.queue.current(self.action) or now - self.started >= 1.55:
+                code = self.send_head(vts, 0.)
+                self.queue.finish(self.action, code or 'sent')
+                self.action = None
+                return True
+            if now >= self.due:
+                elapsed = now - self.started
+                value = 13 * sin(2 * pi * elapsed / .76) * sin(pi * elapsed / 1.55)
+                if code := self.send_head(vts, value):
+                    self.queue.finish(self.action, code)
+                    self.action = None
+                self.due = now + .08
+            return True
+        if not (row := self.queue.take()):
+            return False
+        try:
+            model, keys = self.catalog(vts)
+            if not self.queue.current(row):
+                return False
+            if row.kind == 'shake':
+                if 'FaceAngleX' not in vts.controls:
+                    self.queue.finish(row, 'unmapped')
+                    return False
+                self.action, self.started, self.due = row, self.clock(), 0.
+                self.next_catalog = self.started + .4
+                return True
+            binding = self.queue.binding(row.kind)
+            if not binding or binding['model'] != model or binding['key'] not in keys:
+                self.queue.finish(row, 'unmapped')
+            elif self.queue.current(row):
+                vts.trigger(binding['key'])
+                self.queue.finish(row, 'sent')
+        except VTSIssue as error:
+            if error.code not in ('vts_rejected', 'vts_conflict', 'vts_missing_input'):
+                raise
+            self.queue.finish(row, 'rejected')
+        return False
+
+    @staticmethod
+    def send_head(vts, value):
+        try:
+            return None if vts.inject({'FaceAngleX': value}, mode='add') else 'unmapped'
+        except VTSIssue as error:
+            if error.code not in ('vts_rejected', 'vts_conflict', 'vts_missing_input'):
+                raise
+            return 'rejected'
+
+
 class Motion:
     """One socket owner for the session. Failures never propagate to OBS or the player."""
     step = .05
 
-    def __init__(self, port=8001, *, strength=1., notice=console_status):
+    def __init__(self, port=8001, *, strength=1., notice=console_status, reactor=None):
         self.closed = Event()
         self.notice = notice
         self.vts = VTS(port, stopped=self.closed.is_set, notice=self.report)
         self.track = PlaybackEnvelope(self.step)
         self.strength = strength
         self.states = {}
+        self.reactor = reactor
 
     def report(self, code, error_id=None, *, channel='connection'):
         state = (code, error_id)
@@ -345,8 +459,12 @@ class Motion:
             level = self.track.sample(now)
             speaking = level is not None
             sent = False
+            acting = self.reactor.tick(self.vts) if self.reactor else False
             if self.strength and now >= next_idle:
-                sent = self.vts.inject(pose(now - started, self.strength, speaking), mode='add')
+                values = pose(now - started, self.strength, speaking)
+                if acting:
+                    values.pop('FaceAngleX')
+                sent = self.vts.inject(values, mode='add')
                 next_idle = now + .10
             if (speaking or mouth_open) and now >= mouth_retry:
                 smooth = (.60 * level + .40 * smooth) if speaking and level else 0.
@@ -375,7 +493,13 @@ class Motion:
                     delay = 1.
                     self.states.pop('inputs', None)
                     self.states.pop('mouth', None)
-                    self._stream(started)
+                    if self.reactor:
+                        self.reactor.connected(True)
+                    try:
+                        self._stream(started)
+                    finally:
+                        if self.reactor:
+                            self.reactor.connected(False)
             except VTSIssue as error:
                 self.report(error.code, error.error_id)
                 if error.code in PERMANENT:

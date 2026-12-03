@@ -13,7 +13,7 @@ NODE_VERSION = '24.22.3'
 NODE_SHA256 = 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f'
 
 
-def install_node():
+def install_node(cancel=None):
     if sys.platform != 'win32':
         raise RuntimeError('Windows x64 only')
     parent = HOME / 'tools'
@@ -28,6 +28,8 @@ def install_node():
         with urlopen(f'https://nodejs.org/dist/v{NODE_VERSION}/{package}.zip', timeout=30) as stream, archive.open('wb') as output:
             remaining = 64 * 1024 * 1024
             while block := stream.read(256 * 1024):
+                if cancel and cancel.is_set():
+                    raise InterruptedError()
                 remaining -= len(block)
                 if remaining < 0:
                     raise ValueError('Archive too large')
@@ -45,6 +47,8 @@ def install_node():
         extracted = folder / package
         if not all((extracted / path).is_file() for path in ('node.exe', 'node_modules/npm/bin/npm-cli.js')):
             raise ValueError('Node or npm missing')
+        if cancel and cancel.is_set():
+            raise InterruptedError()
         # On Windows rename rejects an existing target.
         extracted.rename(target)
 

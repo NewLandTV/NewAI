@@ -1,11 +1,9 @@
 """Standalone NewAI panel for current Ai-project versions without a plugin loader."""
 from copy import deepcopy
 import os
-from pathlib import Path
 import json
+from pathlib import Path
 import re
-import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -13,21 +11,24 @@ from threading import Event
 from uuid import uuid4
 
 from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QScrollArea,
+                               QFrame, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QScrollArea,
                                QTabWidget, QVBoxLayout, QWidget)
 
-from install import install
+from ua_action_panel import ActionPanel
 from ua_broadcast import AUTO_MESSAGES
 from ua_config import ConfigFile, ModelKeys, check_model, endpoint
+from ua_lanes import Lane, kill_task
+from ua_link_panel import LinkPanel
 from ua_model_panel import ModelPanel, ModelPicker
+from ua_panel import Job
 from ua_scene_panel import ScenePanel
 from ua_setup import (CONFIG, HERE, LEGACY, ROOT, TICKET, SECRETS, available_node, available_python, credential, discord_invite,
                       prepare_steps, builtin_presets, runtime_env, runtime_python, service_env)
 from workbench_client import Workbench, WorkbenchError
-from workbench_tools import NODE_VERSION
-from ua_vts import MESSAGES as VTS_MESSAGES
+from ua_updates import RELEASES, check as check_release
+from workbench_tools import NODE_VERSION, install_node
 
 
 STYLE = '''
@@ -54,6 +55,10 @@ QLabel#sectionTitle { font-weight: bold; }
 QLabel#readout { background: #fff; border-left: 2px solid #a69abb; padding: 7px 9px; }
 QFrame#signalBoard, QFrame#signalBoard QLabel { background: #ede9f6; }
 QFrame#signalBoard { border: 1px solid #d4cde4; border-radius: 5px; }
+QFrame#actionFlow, QFrame#liveReview { background: #eeeaf8; border: 1px solid #c8bddf; border-left: 4px solid #6045aa; }
+QPlainTextEdit, QListWidget { background: #fff; color: #21243d; border: 1px solid #8d83a5; padding: 5px; }
+QPlainTextEdit:focus, QListWidget:focus { border-color: #6045aa; }
+QListWidget::item:selected { background: #ded4f7; color: #2c2058; }
 QLabel#track { font-weight: 600; }
 QFrame#signalBoard QLabel#trackState { color: #514969; }
 QFrame#signalBoard QLabel#trackState[phase="processing"] { color: #4f398b; font-weight: bold; }
@@ -63,8 +68,11 @@ QFrame#signalBoard QLabel#trackState[phase="stopped"] { color: #75481c; font-wei
 QFrame#signalBoard QLabel#trackTime { font-family: "Consolas", monospace; color: #514969; font-size: 12px; }
 '''
 IDLE_CHOICES = {'normal': {'label': '보통'}, 'soft': {'label': '잔잔하게'}, 'off': {'label': '끔 · 립싱크만'}}
-AUTO_LINES = {f'[자동 출력] {text}': code for code, text in AUTO_MESSAGES.items()}
-MOTION_LINES = {f'[움직임] {text}': code for code, text in VTS_MESSAGES.items()}
+LIVE_NOTES = {**AUTO_MESSAGES, 'start_error': '방송 연결을 열지 못했어요. 모델·YouTube·출력 설정을 확인해 주세요.',
+              'chat_error': 'YouTube 채팅 연결을 읽지 못했어요.', 'generating': '방송 답변을 만드는 중이에요…',
+              'no_draft': '새로 내보낼 초안이 없어요.', 'not_shared': '이 초안을 내보내지 않았어요.',
+              'emitting': '승인된 답변을 처리하고 있어요…', 'sent': '승인된 답을 내보냈어요.',
+              'rehearsed': '리허설에서만 확인했어요. OBS와 음성에는 내보내지 않았어요.'}
 DISCORD_STATUS = json.loads((ROOT / 'discord-status.json').read_text(encoding='utf-8'))
 VERSION = json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version']
 
@@ -73,11 +81,13 @@ class StudioPanel(QWidget):
     def __init__(self, parent=None, *, settings=None, ticket=TICKET, audio_factory=None):
         super().__init__(parent)
         self.setWindowTitle(f'NewAI 작업대 · v{VERSION}')
+        self.setWindowIcon(QIcon(str(ROOT / 'NewAI.ico')))
         self.setStyleSheet(STYLE)
         self.settings = settings if settings is not None else ConfigFile(CONFIG, LEGACY)
         self.config = deepcopy(self.settings.current)
         self.ticket = ticket
         self.model_keys = ModelKeys()
+        self.tools_job, self.release_job = Job(self), Job(self)
         self.entries = {}
         self.buttons = []
         self.process = None
@@ -85,10 +95,13 @@ class StudioPanel(QWidget):
         self.resume_key = None
         self.finished_steps = set()
         self.result = None
-        self.relay = None
         self.stage = ''
         self.output = ''
-        self.stopping_auto = False
+        self.broadcast_connected = self.broadcast_has_motion = self.broadcast_ready = False
+        self.draft_id = None
+        self.discord_lane = Lane(self, line=self.discord_line, ended=self.discord_ended)
+        self.broadcast_lane = Lane(self, line=lambda text: self.live_line(text, broadcast=True), ended=self.broadcast_ended)
+        self.motion_lane = Lane(self, line=self.live_line, ended=self.motion_ended)
         self.service = None
         self.service_config = None
         self.service_launch = None
@@ -110,13 +123,11 @@ class StudioPanel(QWidget):
         header.addWidget(self.service_status)
         layout.addWidget(bench)
         self.tabs = QTabWidget()
+        self.tabs.setUsesScrollButtons(True)
         layout.addWidget(self.tabs, 1)
         self.status = self.label('처음이라면 실행 준비에서 Python과 Node.js를 확인해 주세요.', 'status')
         self.status.setAccessibleName('설치 및 연결 상태')
         layout.addWidget(self.status)
-        self.aux_status = self.label('')
-        self.aux_status.hide()
-        layout.addWidget(self.aux_status)
         self.last_timing = self.label('')
         self.last_timing.hide()
         layout.addWidget(self.last_timing)
@@ -136,6 +147,7 @@ class StudioPanel(QWidget):
         self.model_panel = ModelPanel(self, *self.tab('모델 연결', '제공자별 연결을 등록한 뒤 모델 목록과 실제 답변을 따로 시험해요.'))
         scene_tab = self.tab('SMD 장면', '가상 상황을 참고하는 비공개 장면이에요. 마이크·스피커는 직접 실행할 때만 사용해요.')
         self.scene = ScenePanel(self, *scene_tab, **({'audio_factory': audio_factory} if audio_factory else {}))
+        self.actions = ActionPanel(self, *self.tab('대화·행동', '유아에게 말을 건네고 동작이 감지·승인·실행되는 흐름을 확인해요.'))
         self.refresh_agents()
         self.settings_notice = None
         self.refresh_settings_notice()
@@ -267,14 +279,25 @@ class StudioPanel(QWidget):
             form.addRow(label, line)
         self.row(form, 'native', 'C++ 음성 처리 사용 (없으면 기존 방식)')
         self.row(form, 'debug', '개발 진단에 처리 시간 표시')
-        self.button(layout, '감지된 실행 도구 확인', self.detect_tools)
+        self.tools_check = self.button(layout, '감지된 실행 도구 확인', self.detect_tools, managed=False)
+        self.button(layout, '유아와 대화·행동 열기', lambda: self.tabs.setCurrentIndex(self.tabs.count() - 1))
         links = QHBoxLayout()
         layout.addLayout(links)
-        self.button(links, '공식 Python 설치 안내', lambda: QDesktopServices.openUrl(QUrl('https://www.python.org/downloads/windows/')))
+        self.button(links, 'Python 3.11 공식 설치 안내',
+                    lambda: QDesktopServices.openUrl(QUrl('https://www.python.org/downloads/release/python-3119/')))
         if os.name == 'nt':
-            self.button(links, 'Node.js 내려받기', self.download_node)
+            self.node_download = self.button(links, 'Node.js 내려받기', self.download_node, managed=False)
         else:
+            self.node_download = None
             self.button(links, '공식 Node.js 설치 안내', lambda: QDesktopServices.openUrl(QUrl('https://nodejs.org/en/download')))
+        self.tools_status = self.label('도구가 없다면 공식 설치 안내를 열어 주세요. 음성 재생에만 FFmpeg의 ffplay가 필요해요.', 'note')
+        layout.addWidget(self.tools_status)
+        releases = QHBoxLayout()
+        layout.addLayout(releases)
+        self.release_button = self.button(releases, '최신 정식 버전 확인', self.check_release, managed=False)
+        self.button(releases, '출시 페이지 열기', lambda: QDesktopServices.openUrl(QUrl(RELEASES)), managed=False)
+        self.release_state = self.label(f'현재 v{VERSION} · 업데이트를 자동으로 설치하지 않아요.', 'readout')
+        layout.addWidget(self.release_state)
         layout.addStretch()
         self.button(footer, '모델과 연결 도구 준비', self.prepare, primary=True)
         actions = QHBoxLayout()
@@ -284,6 +307,30 @@ class StudioPanel(QWidget):
 
     def output_tab(self):
         layout, form, footer = self.tab('방송 출력', '음성을 켜면 말하는 속도에 맞춰 자막이 나타나요. 음성을 끄면 승인된 답을 한 번에 표시해요.')
+        review = QFrame()
+        review.setObjectName('liveReview')
+        review_layout = QVBoxLayout(review)
+        review_layout.addWidget(self.label('방송 진행석', 'sectionTitle'))
+        self.broadcast_status = self.label('방송 출력이 꺼져 있어요.', 'readout')
+        review_layout.addWidget(self.broadcast_status)
+        self.broadcast_input = QLineEdit()
+        self.broadcast_input.setAccessibleName('방송 진행자 입력')
+        self.broadcast_input.setPlaceholderText('진행자 질문 또는 예: !spin')
+        self.broadcast_input.setMaxLength(420)
+        review_layout.addWidget(self.broadcast_input)
+        self.broadcast_send = self.button(review_layout, '진행자 입력 보내기', self.broadcast_talk, managed=False)
+        self.broadcast_send.setEnabled(False)
+        self.broadcast_input.returnPressed.connect(self.broadcast_send.click)
+        self.broadcast_draft = self.label('수동 승인 모드의 답변 초안이 여기에 나와요.', 'note')
+        review_layout.addWidget(self.broadcast_draft)
+        controls = QHBoxLayout()
+        review_layout.addLayout(controls)
+        self.broadcast_approve = self.button(controls, '이 답만 내보내기', lambda: self.broadcast_review(True), managed=False)
+        self.broadcast_reject = self.button(controls, '내보내지 않기', lambda: self.broadcast_review(False), managed=False)
+        self.broadcast_approve.setEnabled(False)
+        self.broadcast_reject.setEnabled(False)
+        self.button(review_layout, '행동 감지와 승인 열기', lambda: self.tabs.setCurrentIndex(self.tabs.count() - 1), managed=False)
+        layout.insertWidget(1, review)
         self.agent_row(form, 'broadcast_agent')
         self.row(form, 'obs', 'OBS 자막 사용')
         self.row(form, 'obs_port', 'OBS 포트')
@@ -307,10 +354,16 @@ class StudioPanel(QWidget):
         layout.addStretch()
         self.button(footer, '수동 승인으로 시작', self.launch_relay, primary=True)
         self.button(footer, '이번 연결에서 자동 출력', lambda: self.launch_relay(automatic=True))
+        self.broadcast_stop = self.button(footer, '방송 연결 중지', self.stop_broadcast, managed=False)
+        self.broadcast_stop.setEnabled(False)
 
     def discord_tab(self):
         layout, form, footer = self.tab('디스코드', '봇은 시작 명령을 보낸 사람의 말만 들어요. 녹음은 남기지 않고, 답변은 채널에 있는 사람이 함께 들어요.')
         self.agent_row(form, 'discord_agent')
+        self.discord_state = self.label('디스코드 봇이 꺼져 있어요.', 'readout')
+        self.discord_audio_state = self.label('', 'note')
+        layout.insertWidget(1, self.discord_state)
+        layout.insertWidget(2, self.discord_audio_state)
         self.row(form, 'secret_discord', '디스코드 봇 토큰', secret=True)
         self.row(form, 'discord_voice', '음성 채널 대화 사용')
         layout.addWidget(self.label('실행 도구를 준비한 뒤 에이전트 탭에서 공통 처리를 시작하세요. 음성 채널에서는 봇을 멘션하고 ‘음성 시작’을 보내세요.'))
@@ -322,15 +375,13 @@ class StudioPanel(QWidget):
         self.button(layout, '보관한 디스코드 봇 토큰 지우기', lambda: self.forget('discord'))
         layout.addStretch()
         self.button(footer, '디스코드 봇 시작', self.launch_discord, primary=True)
+        self.discord_stop = self.button(footer, '디스코드 봇 중지', self.discord_lane.stop, managed=False)
+        self.discord_stop.setEnabled(False)
 
     def apps_tab(self):
-        layout, form, _ = self.tab('Ai-project', 'Ai-project에 선택 모듈을 추가해요. 기존 명령과 방송 설정은 바꾸지 않아요.')
+        layout, form, footer = self.tab('Ai-project', '설치하는 대신 두 프로그램을 연결해요. 사용자가 허용한 동안 이 PC에서만 열려요.')
         self.agent_row(form, 'ai_agent')
-        self.row(form, 'ai_project', 'Ai-project 폴더')
-        self.button(layout, 'Ai-project 폴더 선택', self.choose)
-        self.button(layout, 'Ai-project에 선택 모듈 추가', self.install_module)
-        layout.addWidget(self.label('공통 처리를 시작한 뒤 Ai-project 콘솔에 /run newai_workbench를 입력하세요.'))
-        layout.addStretch()
+        self.link_panel = LinkPanel(self, layout, form, footer)
 
     def values(self):
         values = {}
@@ -338,7 +389,7 @@ class StudioPanel(QWidget):
             if key == 'agents':
                 values[key] = [a for a in self.config[key] if a['id'] not in self.unsaved]
                 continue
-            if key in ('providers', 'ua_model', 'preset'):
+            if key not in self.entries:
                 values[key] = self.config[key]
                 continue
             widget = self.entries[key]
@@ -393,6 +444,8 @@ class StudioPanel(QWidget):
                 widget.setText(value)
         self.refresh_agents(apply_config=True)
         self.scene.refresh_models()
+        self.actions.load_bindings()
+        self.actions.configure()
         self.status.setText('파일에서 바뀐 설정을 불러왔어요. 실행 중인 요청에는 이전 선택이 유지돼요.')
 
     def accept_file_settings(self):
@@ -415,6 +468,10 @@ class StudioPanel(QWidget):
 
     def model_key_changed(self):
         self.credential_version += 1
+
+    def update_action_bindings(self, bindings):
+        saved = self.settings.save({**self.settings.current, 'action_bindings': bindings})
+        self.config['action_bindings'] = saved['action_bindings']
 
     def refresh_model_choices(self):
         self.agent_model.configure(self.config['providers'], self.model_panel.catalogs)
@@ -534,20 +591,6 @@ class StudioPanel(QWidget):
         self.entries[f'secret_{kind}'].clear()
         self.status.setText('보관함에서 비밀값을 지웠어요.')
 
-    def choose(self):
-        if folder := QFileDialog.getExistingDirectory(self, 'Ai-project 폴더 선택'):
-            self.entries['ai_project'].setText(folder)
-            self.save()
-
-    def install_module(self):
-        if not (folder := self.save()['ai_project']):
-            raise RuntimeError('먼저 Ai-project 폴더를 선택하세요.')
-        try:
-            install(Path(folder), ticket=self.ticket)
-        except FileExistsError:
-            raise RuntimeError('같은 이름의 다른 모듈이 이미 있어요. 기존 파일은 덮어쓰지 않았어요.') from None
-        self.status.setText('NewAI 모듈을 추가했어요. 공통 처리를 시작하고 Ai-project에서 /run newai_workbench를 열어 주세요.')
-
     def choose_tool(self, key):
         title = 'Python 실행 파일 선택' if key == 'python' else 'Node.js 실행 파일 선택'
         if file := QFileDialog.getOpenFileName(self, title, filter='실행 파일 (*.exe)' if os.name == 'nt' else '모든 파일 (*)')[0]:
@@ -555,29 +598,69 @@ class StudioPanel(QWidget):
             self.detect_tools()
 
     def detect_tools(self):
+        if self.tools_job.busy:
+            return
         config = self.values()
-        summary = []
-        for name, key, find in [('Python 3.11', 'python', available_python), ('Node.js 24', 'node', available_node)]:
-            try:
-                summary.append(f'{name} 사용 가능: {find(config[key])}')
-            except (RuntimeError, OSError, subprocess.SubprocessError):
-                summary.append(f'{name}을 찾지 못했어요. 위치를 선택하거나 공식 배포본을 준비해 주세요.')
-        self.status.setText('\n'.join(summary))
+        self.tools_status.setText('이 컴퓨터의 실행 도구를 확인하고 있어요…')
+        self.tool_buttons(False)
+
+        def work(cancel, _):
+            summary = []
+            for name, key, find in [('Python 3.11', 'python', available_python), ('Node.js 24', 'node', available_node)]:
+                if cancel.is_set():
+                    raise InterruptedError()
+                try:
+                    find(config[key])
+                except (RuntimeError, OSError, subprocess.SubprocessError):
+                    summary.append(f'{name}을 찾지 못했어요. 파일을 선택하거나 공식 설치를 준비해 주세요.')
+                else:
+                    summary.append(f'{name} 사용 가능')
+            return '\n'.join(summary)
+
+        def done(state, value):
+            self.tool_buttons(True)
+            if state == 'done':
+                self.tools_status.setText(value)
+
+        self.tools_job.start(work, done)
+
+    def tool_buttons(self, enabled):
+        self.tools_check.setEnabled(enabled)
+        if self.node_download:
+            self.node_download.setEnabled(enabled)
 
     def download_node(self):
+        if self.tools_job.busy or self.process or self.service:
+            raise RuntimeError('실행 준비와 공통 처리를 먼저 중지해 주세요.')
         if QMessageBox.question(self, '공식 Node.js 받기', f'공식 Windows x64 Node.js {NODE_VERSION}을 이 사용자 폴더에 내려받을까요? 기존 설치와 시스템 경로는 바꾸지 않아요.',
                                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                 QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
-        def installed(code, _):
-            if code == 0:
+        self.tool_buttons(False)
+        self.tools_status.setText('공식 Node.js를 받고 파일을 확인하는 중이에요…')
+
+        def installed(state, _):
+            self.tool_buttons(True)
+            if state == 'done':
                 self.entries['node'].clear()
-                self.save()
                 self.detect_tools()
-            else:
-                self.status.setText('Node.js를 준비하지 못했어요. 인터넷 또는 기존 사용자 폴더 설치를 확인하고 다시 시도해 주세요.')
-        self.start('공식 Node.js를 받고 파일을 확인하는 중…', [sys.executable, str(HERE / 'workbench_tools.py')],
-                   self.environ(self.values()), callback=installed)
+            elif state == 'failed':
+                self.tools_status.setText('Node.js를 준비하지 못했어요. 인터넷 또는 기존 사용자 폴더 설치를 확인하고 다시 시도해 주세요.')
+
+        self.tools_job.start(lambda cancel, _: install_node(cancel), installed)
+
+    def check_release(self):
+        if self.release_job.busy:
+            return
+        self.release_state.setText(f'현재 v{VERSION} · GitHub의 최신 정식 버전을 확인하는 중이에요…')
+        self.release_button.setEnabled(False)
+
+        def done(state, result):
+            self.release_button.setEnabled(True)
+            if state != 'stopped':
+                self.release_state.setText(str(result))
+
+        self.release_job.start(lambda *_: check_release(VERSION), done)
 
     @staticmethod
     def service_settings(config):
@@ -603,9 +686,8 @@ class StudioPanel(QWidget):
         self.service = process
         self.service_config = None
         event = Event()
-        launch = {'event': event, 'key': None}
+        launch = {'event': event, 'key': None, 'config': self.service_settings(config), 'credentials': self.credential_version}
         self.service_launch = launch
-        credential_version = self.credential_version
         qenv = QProcessEnvironment()
         for key, value in service_env(config).items():
             qenv.insert(key, value)
@@ -631,8 +713,8 @@ class StudioPanel(QWidget):
                         continue
                     launch['key'] = key
                     event.set()
-                    self.service_config = self.service_settings(config)
-                    self.service_credential_version = credential_version
+                    self.service_config = launch['config']
+                    self.service_credential_version = launch['credentials']
                     self.service_status.setText('공통 처리 켜짐 · 에이전트, 디스코드, Ai-project에서 사용할 수 있어요.')
                     self.service_button.setText('공통 처리 중지')
                 elif match := re.fullmatch(rb'NEWAI_MODEL_MS (\d{1,7})\s*', line):
@@ -648,6 +730,10 @@ class StudioPanel(QWidget):
                 self.service = self.service_config = self.service_credential_version = None
                 self.service_status.setText('공통 처리 꺼짐 · 실행 도구를 준비한 뒤 다시 시작할 수 있어요.')
                 self.service_button.setText('공통 처리 시작')
+                self.stop_broadcast()
+                self.discord_lane.stop()
+                if self.link_panel.link:
+                    self.link_panel.close()
                 process.deleteLater()
 
         process.readyReadStandardOutput.connect(read)
@@ -700,10 +786,13 @@ class StudioPanel(QWidget):
             fields.update(connection=deepcopy(entry), model_key=key)
         return fields
 
-    def scene_client(self):
+    def service_client(self, name, agent=None, *, snapshot=None):
         if self.service is None:
-            self.start_service(snapshot=self.settings.current)
+            self.start_service(snapshot=snapshot or self.settings.current)
         launch, ticket = self.service_launch, self.ticket
+        if snapshot is not None and (launch['config'] != self.service_settings(snapshot) or
+                                     launch['credentials'] != self.credential_version):
+            raise RuntimeError('설정이 바뀌었어요. 실행 준비에서 공통 처리를 중지한 뒤 다시 시작해 주세요.')
 
         def connect(cancel):
             while not launch['event'].wait(.05):
@@ -713,10 +802,13 @@ class StudioPanel(QWidget):
                 raise InterruptedError()
             if not (key := launch['key']):
                 raise RuntimeError('공통 처리를 열지 못했어요. 실행 준비에서 Node.js와 연결 도구를 확인해 주세요.')
-            client = Workbench(ticket, 'smd')
+            client = Workbench(ticket, name, agent)
             client.session_key = key
             return client
         return connect
+
+    def scene_client(self):
+        return self.service_client('smd')
 
     def preview_agent(self):
         if self.agent_picker.currentData() in self.unsaved:
@@ -769,14 +861,17 @@ class StudioPanel(QWidget):
         config = self.save() if scene_presets is None else self.settings.current
         if self.service is not None:
             raise RuntimeError('준비 전에 공통 처리를 먼저 중지해 주세요.')
-        if self.relay and self.relay.poll() is None:
-            raise RuntimeError('먼저 열려 있는 방송 리허설을 중지해 주세요.')
+        if any(lane.process for lane in (self.broadcast_lane, self.discord_lane, self.motion_lane)):
+            raise RuntimeError('준비 전에 열려 있는 방송·디스코드·동작 연결을 먼저 중지해 주세요.')
         key = (config['python'], config['node'], builtin_presets(config), config['voice'], config['discord_voice'], scene_presets, scene_voice)
         if key != self.resume_key or not runtime_python(selected=config['python']).is_file():
             self.finished_steps.clear()
         self.resume_key = key
-        self.sequence = iter(prepare_steps(config, scene_presets=scene_presets, scene_voice=scene_voice))
+        node = available_node(config['node'])
+        self.sequence = iter(prepare_steps(config, node=node, scene_presets=scene_presets, scene_voice=scene_voice))
         self.sequence_env = self.environ(config)
+        path_key = next((key for key in self.sequence_env if key.upper() == 'PATH'), 'PATH')
+        self.sequence_env[path_key] = str(Path(node).parent) + os.pathsep + self.sequence_env.get(path_key, os.defpath)
         self.next_step()
 
     def next_step(self):
@@ -804,8 +899,8 @@ class StudioPanel(QWidget):
         if kind == 'sound' and self.service_config is not None:
             self.shared_env(config, env)
         if kind.startswith('vts'):
-            if self.relay and self.relay.poll() is None:
-                raise RuntimeError('열려 있는 수동 방송 창을 먼저 닫고 움직임을 시험해 주세요.')
+            if self.motion_lane.process or (self.broadcast_has_motion and self.broadcast_lane.process):
+                raise RuntimeError('이미 열려 있는 VTube Studio 연결을 닫은 뒤 움직임을 시험해 주세요.')
             label = 'VTube Studio에서 플러그인 권한을 허용한 뒤 캐릭터를 봐 주세요.'
         else:
             label = '선택한 항목을 점검하는 중이에요.'
@@ -820,13 +915,35 @@ class StudioPanel(QWidget):
         self.start(label, [self.checked_python(), str(HERE / 'ua_studio_task.py'), kind], env, callback=result)
 
     def launch_discord(self):
+        if self.discord_lane.process:
+            raise RuntimeError('디스코드 봇이 이미 실행 중이에요.')
         config = self.save()
         self.checked_python()
         env = self.shared_env(config, self.environ(config, 'discord'))
         self.apply_agent_voice(config, 'discord_agent', env, 'NEWAI_VOICE')
         env['NEWAI_STUDIO'] = '1'
-        self.start('디스코드 봇 시작 중…', [available_node(config['node']), str(ROOT / 'index.js')], env, live='discord')
-        self.stop.setText('디스코드 봇 중지')
+        command = self.job_command([available_node(config['node']), str(ROOT / 'index.js')])
+        self.discord_state.setText('디스코드 봇을 연결하고 있어요…')
+        self.discord_audio_state.clear()
+        self.last_discord_status = None
+        self.discord_stop.setEnabled(True)
+        self.discord_lane.start(command, env, ROOT)
+
+    def discord_line(self, line):
+        if not line.startswith('NEWAI_STATUS '):
+            return
+        code = line[13:].strip()
+        if code in DISCORD_STATUS:
+            self.last_discord_status = code
+            (self.discord_audio_state if code.startswith('voice_') else self.discord_state).setText(DISCORD_STATUS[code])
+
+    def discord_ended(self, code, requested):
+        self.discord_stop.setEnabled(False)
+        self.discord_audio_state.clear()
+        if requested or code == 0 or getattr(self, 'last_discord_status', None) not in (
+                'bot_token', 'bot_connect', 'model_files', 'model_start_failed', 'model_timeout'):
+            self.discord_state.setText('디스코드 봇이 종료됐어요.' if requested or code == 0 else
+                                       '디스코드 봇이 멈췄어요. 토큰과 실행 준비를 확인해 주세요.')
 
     def check_discord(self, kind):
         config = self.save()
@@ -839,8 +956,8 @@ class StudioPanel(QWidget):
                    env, live='discord-check')
 
     def launch_relay(self, *, automatic=False):
-        if self.relay and self.relay.poll() is None:
-            raise RuntimeError('리허설 창이 이미 열려 있어요. 그 창에서 Ctrl+C를 누르면 중지할 수 있어요.')
+        if self.broadcast_lane.process:
+            raise RuntimeError('방송 연결이 이미 열려 있어요. 다른 모드로 시작하려면 먼저 방송만 중지해 주세요.')
         config = self.save()
         flags = [f'--{key}' for key in ('obs', 'voice', 'vts') if config[key]]
         voice_env = {}
@@ -852,7 +969,7 @@ class StudioPanel(QWidget):
             if not re.fullmatch(r'[A-Za-z0-9_-]{11}', video):
                 raise RuntimeError('YouTube 주소 대신 영상 ID 11글자를 넣어 주세요.')
             flags.extend(['--video-id', video])
-        args = [self.checked_python(), str(HERE / 'ua_broadcast.py'), *flags]
+        args = [self.checked_python(), '-u', str(HERE / 'ua_live.py'), *flags]
         env = self.environ(config, 'obs' if config['obs'] else '')
         if automatic:
             if not video or not (config['obs'] or config['voice']):
@@ -863,19 +980,106 @@ class StudioPanel(QWidget):
                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                     QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
                 return
-            self.stopping_auto = False
-            self.shared_env(config, env)
-            self.start('자동 출력 준비 중 · 아직 내보내지 않아요.', [*args, '--auto'], env, live='auto')
-            self.stop.setText('자동 출력 중지')
-            return
+            args.append('--auto')
         self.shared_env(config, env)
-        options = {'creationflags': subprocess.CREATE_NEW_CONSOLE} if os.name == 'nt' else {}
-        if os.name != 'nt':
-            if not (terminal := shutil.which('x-terminal-emulator')):
-                raise RuntimeError('이 시스템에서는 동봉 안내의 콘솔 실행 방법을 사용해 주세요.')
-            args = [terminal, '-e', *args]
-        self.relay = subprocess.Popen(args, cwd=ROOT, env=env, **options)
-        self.status.setText('리허설 창을 열었어요. 공개할 답을 검토한 뒤 ‘공개’를 입력하세요. Ctrl+C로 중지해요.')
+        command = self.job_command(args, stream=True)
+        self.motion_lane.shutdown()
+        if self.motion_lane.process:
+            raise RuntimeError('VTube Studio 시험 연결을 먼저 닫아 주세요.')
+        self.broadcast_has_motion = config['vts']
+        self.broadcast_status.setText('방송 연결을 준비하고 있어요. 아직 내보내지 않아요.')
+        self.broadcast_stop.setEnabled(True)
+        self.broadcast_lane.start(command, env, ROOT, stream=True)
+        self.actions.configure()
+
+    def stop_broadcast(self):
+        if self.broadcast_lane.process:
+            self.broadcast_ready = self.broadcast_connected = False
+            self.broadcast_send.setEnabled(False)
+            self.clear_draft()
+            self.broadcast_status.setText('방송만 중지하는 중이에요…')
+            self.broadcast_lane.stop()
+            self.actions.connection_closed()
+
+    def broadcast_ended(self, code, requested):
+        self.broadcast_ready = self.broadcast_connected = self.broadcast_has_motion = False
+        self.broadcast_send.setEnabled(False)
+        self.broadcast_stop.setEnabled(False)
+        self.broadcast_input.clear()
+        self.clear_draft()
+        self.actions.connection_closed()
+        self.broadcast_status.setText('방송 연결을 닫았어요.' if requested or code == 0 else LIVE_NOTES['start_error'])
+
+    def clear_draft(self):
+        self.draft_id = None
+        self.broadcast_draft.setText('다음 답변 초안을 기다려요.')
+        self.broadcast_approve.setEnabled(False)
+        self.broadcast_reject.setEnabled(False)
+
+    def broadcast_review(self, approve):
+        if self.draft_id and self.broadcast_lane.send({'op': 'review', 'id': self.draft_id, 'approve': approve}):
+            self.clear_draft()
+
+    def broadcast_talk(self):
+        if self.broadcast_ready and (text := self.broadcast_input.text().strip()):
+            if self.broadcast_lane.send({'op': 'talk', 'text': text}):
+                self.broadcast_input.clear()
+
+    def toggle_motion(self):
+        if self.broadcast_lane.process:
+            raise RuntimeError('방송 출력 연결에서 VTube Studio를 사용해 주세요.')
+        if self.motion_lane.process:
+            self.motion_lane.stop()
+            self.actions.connection_closed()
+            return
+        config = self.save()
+        command = self.job_command([self.checked_python(), '-u', str(HERE / 'ua_live.py'), '--motion-only', '--vts'], stream=True)
+        self.actions.motion_status.setText('VTube Studio 시험 연결을 여는 중이에요…')
+        self.motion_lane.start(command, self.environ(config), ROOT, stream=True)
+        self.actions.configure()
+
+    def motion_ended(self, code, requested):
+        self.actions.connection_closed()
+        if not requested and code:
+            self.actions.motion_status.setText('시험 연결을 열지 못했어요. 실행 도구와 VTube Studio를 준비해 주세요.')
+
+    def action_lane(self):
+        if self.broadcast_lane.process:
+            return self.broadcast_lane
+        if self.motion_lane.process:
+            return self.motion_lane
+        return None
+
+    def send_action(self, data):
+        lane = self.action_lane()
+        return lane.send(data) if lane else False
+
+    def live_line(self, line, *, broadcast=False):
+        if not line.startswith('NEWAI_LIVE '):
+            return
+        try:
+            data = json.loads(line[11:])
+            kind = data.get('event')
+        except (ValueError, AttributeError):
+            return
+        if kind in ('actions', 'catalog', 'motion'):
+            self.actions.motion_event(data)
+        elif broadcast and kind == 'ready':
+            self.broadcast_ready = True
+            self.broadcast_connected = data.get('live') is True and self.broadcast_has_motion
+            self.broadcast_send.setEnabled(True)
+            self.broadcast_status.setText(('이번 연결 자동 출력' if data.get('automatic') else '수동 승인 모드') +
+                                          (' · 외부 모델에 질문을 보낼 수 있어요.' if data.get('remote') else ' · 진행자 입력을 받을 수 있어요.'))
+            self.actions.configure()
+        elif broadcast and kind == 'draft':
+            self.draft_id = data['id']
+            self.broadcast_draft.setText(data['text'])
+            self.broadcast_approve.setEnabled(True)
+            self.broadcast_reject.setEnabled(True)
+        elif broadcast and kind == 'draft_closed' and data['id'] == self.draft_id:
+            self.clear_draft()
+        elif broadcast and kind == 'status' and data.get('code') in LIVE_NOTES:
+            self.broadcast_status.setText(LIVE_NOTES[data['code']])
 
     @staticmethod
     def apply_agent_voice(config, field, env, key):
@@ -883,11 +1087,21 @@ class StudioPanel(QWidget):
         if agent and not agent['voice']:
             env[key] = '0'
 
+    def helper_python(self):
+        return available_python(self.entries['python'].text().strip()) if getattr(sys, 'frozen', False) else sys.executable
+
+    def job_command(self, command, *, stream=False, single=False):
+        if os.name != 'nt':
+            return command
+        mode = ['--stream'] if stream else ['--input'] if single else []
+        return [self.helper_python(), str(HERE / 'ua_windows_job.py'), *mode, *command]
+
     def start(self, stage, command, env, callback=None, *, live=None, input_text=None):
+        if self.process:
+            raise RuntimeError('실행 준비의 이전 작업을 먼저 마쳐 주세요.')
+        command = self.job_command(command, single=input_text is not None)
         process = QProcess(self)
-        if os.name == 'nt':
-            command = [sys.executable, str(HERE / 'ua_windows_job.py'), *(['--input'] if input_text is not None else []), *command]
-        else:
+        if os.name != 'nt':
             process.setUnixProcessParameters(QProcess.UnixProcessFlag.CreateNewSession)
         self.process, self.stage, self.result, self.output = process, stage, callback, ''
         qenv = QProcessEnvironment()
@@ -896,10 +1110,7 @@ class StudioPanel(QWidget):
         process.setProcessEnvironment(qenv)
         process.setWorkingDirectory(str(ROOT))
         self.last_timing.hide()
-        self.aux_status.hide()
-        self.aux_status.setAccessibleName('디스코드 음성 상태' if live == 'discord' else '방송 움직임 상태')
-        self.motion_problem = False
-        self.last_discord_status = None
+        self.last_check_status = None
         if env.get('NEWAI_LOG') == 'debug':
             def timing():
                 for line in bytes(process.readAllStandardError()).splitlines():
@@ -931,10 +1142,9 @@ class StudioPanel(QWidget):
             pending = lines.pop()[-2048:]
             for line in lines:
                 text = line.decode('utf-8', 'replace').strip()
-                if live in ('discord', 'discord-check') and text.startswith('NEWAI_STATUS '):
-                    self.discord_update(text[13:], live)
-                if live == 'auto' and not self.stopping_auto:
-                    self.auto_update(text)
+                if live == 'discord-check' and text.startswith('NEWAI_STATUS ') and text[13:] in DISCORD_STATUS:
+                    self.last_check_status = text[13:]
+                    self.status.setText(DISCORD_STATUS[self.last_check_status])
 
         process.readyReadStandardOutput.connect(read)
         if input_text is not None:
@@ -949,34 +1159,6 @@ class StudioPanel(QWidget):
         self.status.setText(stage)
         process.start(command[0], command[1:])
 
-    def auto_update(self, text):
-        if code := AUTO_LINES.get(text):
-            self.status.setText(AUTO_MESSAGES[code] if code in ('auto_ready', 'auto_ended') else
-                                f'자동 출력 중 · {AUTO_MESSAGES[code]}')
-            if code == 'auto_ready':
-                self.progress.hide()
-        if code := MOTION_LINES.get(text):
-            # An accepted head signal must not hide a missing input or a mouth conflict.
-            if code == 'vts_motion' and self.motion_problem:
-                return
-            self.motion_problem = code not in ('vts_connected', 'vts_motion', 'vts_permission_wait',
-                                               'vts_inputs_restored', 'vts_mouth_restored')
-            self.aux_status.setText(VTS_MESSAGES[code])
-            self.aux_status.show()
-
-    def discord_update(self, code, live):
-        message = DISCORD_STATUS.get(code)
-        if message is None:
-            return
-        self.last_discord_status = code
-        if live == 'discord' and code.startswith('voice_'):
-            self.aux_status.setText(message)
-            self.aux_status.show()
-        else:
-            self.status.setText(message)
-        if code == 'bot_ready':
-            self.progress.hide()
-
     def finished(self, process, code, live):
         if self.process is not process:
             return
@@ -990,37 +1172,26 @@ class StudioPanel(QWidget):
             self.call(lambda: self.result(code, self.output.strip()))
         else:
             self.sequence = None
-            if live == 'auto':
-                self.aux_status.hide()
-                self.status.setText(AUTO_MESSAGES['auto_ended'] if self.stopping_auto or code == 0 else
-                                    '자동 출력이 중단됐어요. YouTube 영상 ID, 모델과 출력 연결을 확인해 주세요.')
-                self.stopping_auto = False
-            elif live == 'discord':
-                self.aux_status.hide()
-                if self.last_discord_status not in ('bot_token', 'bot_connect', 'model_files', 'model_start_failed', 'model_timeout'):
-                    self.status.setText('디스코드 봇이 종료됐어요.')
-            elif live == 'discord-check':
-                if self.last_discord_status in (None, 'model_loading', 'voice_loading', 'voice_ready', 'voice_check_running'):
+            if live == 'discord-check':
+                if self.last_check_status in (None, 'model_loading', 'voice_loading', 'voice_ready', 'voice_check_running'):
                     self.status.setText('로컬 시험을 끝내지 못했어요. 다시 시험해 주세요.')
             else:
                 self.status.setText(f'‘{self.stage}’ 단계에서 멈췄어요. 연결이나 설치 상태를 확인하고 다시 시도해 주세요.')
 
     def stop_task(self):
         self.sequence = self.result = None
-        if self.stop.text() == '자동 출력 중지':
-            self.stopping_auto = True
-            self.status.setText('자동 출력을 중지하는 중이에요.')
         if self.process:
-            if os.name != 'nt' and self.process.processId():
-                try:
-                    os.killpg(self.process.processId(), signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-            self.process.kill()
+            kill_task(self.process)
 
     def closeEvent(self, event):
         self.file_timer.stop()
+        self.tools_job.stop()
+        self.release_job.stop()
         self.scene.close()
+        self.actions.reset_chat()
+        self.link_panel.close()
+        for lane in (self.broadcast_lane, self.motion_lane, self.discord_lane):
+            lane.shutdown()
         self.model_panel.job.stop()
         self.model_panel.key.clear()
         self.model_keys.session.clear()
@@ -1042,16 +1213,19 @@ def create_panel(parent=None, **options):
     return StudioPanel(parent, **options)
 
 
+def smoke_window(app, window):
+    for index in range(window.tabs.count()):
+        window.tabs.setCurrentIndex(index)
+        app.processEvents()
+    icon = window.windowIcon().pixmap(48, 48)
+    success = window.tabs.count() == 8 and window.isVisible() and not icon.isNull()
+    window.close()
+    return 0 if success else 1
+
+
 if __name__ == '__main__':
     app = QApplication(sys.argv)
     window = create_panel()
     window.resize(660, 760)
     window.show()
-    if '--smoke' in sys.argv:
-        for index in range(window.tabs.count()):
-            window.tabs.setCurrentIndex(index)
-            app.processEvents()
-        success = window.tabs.count() == 7 and window.isVisible()
-        window.close()
-        sys.exit(0 if success else 1)
-    sys.exit(app.exec())
+    sys.exit(smoke_window(app, window) if '--smoke' in sys.argv else app.exec())

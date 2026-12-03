@@ -74,6 +74,8 @@ export function core(config, { load = loadBuiltin, connect = endpointModel, cred
                 const settings = isolated ? { providers: { [name]: input.connection } } : config;
                 const spec = isolated && op === 'catalog' ? providerSpec(settings, name) : selection(settings, agent);
                 const local = spec.type === 'builtin';
+                if (input.client === 'ai-project' && input.local_only === true && !local && !spec.local)
+                    throw fault('PROVIDER_REMOTE');
                 const credential = isolated ? input.model_key ?? null : Object.hasOwn(credentials, spec.name) ? credentials[spec.name] : undefined;
                 const target = local ? undefined : connect(spec, { credential });
                 if (op === 'catalog') return { provider: spec.name, model: spec.id, remote: !local && !spec.local,

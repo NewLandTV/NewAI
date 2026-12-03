@@ -193,6 +193,28 @@ test('scene progress starts when the model lane runs; scene settings and history
     }
 });
 
+test('the non-installing Ai-project link cannot forward a question to a remote provider', async () => {
+    const { core } = await import('../model/workbench-service.mjs');
+    const calls = [];
+    const config = { preset: 'fast', ai_agent: 'ua', agents: [], ua_model: { provider: 'configured', id: 'fixture' },
+        providers: { configured: { url: 'https://example.invalid/v1', type: 'openai-compatible', allow_remote: true } } };
+    const options = { connect: spec => ({ answer: async req => {
+        calls.push([spec.local, req.prompt]); return { text: '같은 PC의 시험 답변' };
+    } }) };
+    const input = { client: 'ai-project', prompt: '공방 조명 시험', local_only: true };
+    const remote = core(config, options);
+    try {
+        await assert.rejects(remote.run('answer', input), { code: 'PROVIDER_REMOTE' });
+        assert.deepEqual(calls, []);
+    } finally { await remote.close(); }
+    config.providers.configured.url = 'http://127.0.0.1:32101/v1';
+    const local = core(config, options);
+    try {
+        assert.equal(await local.run('answer', input), '같은 PC의 시험 답변');
+        assert.deepEqual(calls, [[true, input.prompt]]);
+    } finally { await local.close(); }
+});
+
 test('CUDA failure, explicit CPU transition, and actual device reporting share no incompatible weights', async () => {
     const { core } = await import('../model/workbench-service.mjs');
     const error = code => Object.assign(Error(code), { code });
