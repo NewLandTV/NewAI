@@ -11,12 +11,12 @@ import tempfile
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from ua_desktop_runtime import runtime_root, user_home
 
-ROOT = Path(__file__).resolve().parents[2]
-HERE = Path(__file__).resolve().parent
+ROOT = runtime_root()
+HERE = ROOT / 'integrations' / 'ai-project'
 PRESETS = json.loads((ROOT / 'model/ua-presets.json').read_text(encoding='utf-8'))
-HOME = (Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'NewAI' if os.name == 'nt' else
-        Path.home() / '.config' / 'newai')
+HOME = user_home()
 ROOT_KEY = sha256(os.fsencode(os.path.normcase(str(ROOT)))).hexdigest()[:16]
 LEGACY = HOME / 'studio-dev.json'
 CONFIG = HOME / 'workbench.json'
@@ -24,7 +24,7 @@ TICKET = HOME / f'workbench-{ROOT_KEY}.session'
 DEFAULTS = {'preset': 'quality', 'ai_project': '', 'obs': False, 'obs_port': '4455', 'obs_source': 'Answer Text',
             'voice': False, 'discord_voice': False, 'vts': False, 'vts_port': '8001', 'vts_idle': 'normal', 'debug': False,
              'python': '', 'node': '', 'native': False, 'agents': [], 'discord_agent': 'ua', 'ai_agent': 'ua', 'broadcast_agent': 'ua',
-             'providers': {}, 'ua_model': {}}
+             'providers': {}, 'ua_model': {}, 'action_bindings': {}}
 SECRETS = {'obs': 'NEWAI_OBS_PASSWORD', 'discord': 'DISCORD_BOT_TOKEN'}
 MODEL_KEY = r'NEWAI_MODEL_KEY_[A-Z0-9_]{1,48}'
 PROVIDER_ID = r'[a-z][a-z0-9_-]{0,31}'
@@ -75,9 +75,12 @@ def read_config(path=CONFIG):
 
 
 def normalize(saved):
+    from ua_actions import clean_bindings
+
     config = {key: saved[key] if type(saved.get(key)) is type(default) else default for key, default in DEFAULTS.items()}
     config['ua_model'] = model_settings(saved.get('ua_model', {}))
     config['providers'] = provider_settings(config['providers'])
+    config['action_bindings'] = clean_bindings(config['action_bindings'])
     if config['preset'] not in PRESETS:
         config['preset'] = DEFAULTS['preset']
     if config['vts_idle'] not in ('off', 'soft', 'normal'):
@@ -166,6 +169,9 @@ def runtime_env(config, *, root=ROOT):
                'LANG', 'LC_ALL', 'DISPLAY', 'XDG_RUNTIME_DIR', 'PULSE_SERVER', 'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH',
                'TERM', 'COMSPEC', 'PATHEXT', 'NEWAI_MODEL_ROOT', 'VIRTUAL_ENV'}
     env = {key: value for key, value in os.environ.items() if key.upper() in allowed}
+    path_key = next((key for key in env if key.upper() == 'PATH'), 'PATH')
+    if sys.platform == 'darwin':  # Finder does not read the user's interactive shell PATH.
+        env[path_key] = os.pathsep.join(filter(None, (env.get(path_key), '/opt/homebrew/bin', '/usr/local/bin')))
     env.update(NEWAI_ROOT=str(root), NEWAI_PYTHON=str(runtime_python(root, config.get('python', ''))), NEWAI_ENGINE='ua',
                NEWAI_UA_PRESET=config['preset'], NEWAI_LOG='debug' if config['debug'] else 'off',
                NEWAI_VOICE='1' if config['discord_voice'] else '0', NEWAI_OBS_PORT=config['obs_port'],
@@ -198,8 +204,13 @@ def available_node(selected=''):
     if selected and not Path(selected).is_absolute():
         raise RuntimeError('파일 선택으로 Node.js 실행 파일의 전체 위치를 지정해 주세요.')
     portable = HOME / 'tools' / 'node' / 'node.exe'
-    candidates = (selected,) if selected else (shutil.which('node'), str(portable) if os.name == 'nt' else None,
-                                               str(Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'nodejs/node.exe') if os.name == 'nt' else None)
+    if os.name == 'nt':
+        defaults = (portable, Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'nodejs/node.exe')
+    elif sys.platform == 'darwin':
+        defaults = (Path('/opt/homebrew/bin/node'), Path('/usr/local/bin/node'))
+    else:
+        defaults = ()
+    candidates = (selected,) if selected else (shutil.which('node'), *(str(p) for p in defaults if p.is_file()))
     for node in filter(None, candidates):
         try:
             check = subprocess.run([node, '--version'], capture_output=True, text=True, timeout=5)
@@ -213,16 +224,33 @@ def available_node(selected=''):
 def available_python(selected=''):
     if selected and not Path(selected).is_absolute():
         raise RuntimeError('파일 선택으로 Python 실행 파일의 전체 위치를 지정해 주세요.')
-    python = selected or sys.executable
-    check = subprocess.run([python, '-c', 'import sys, struct; print(f"{sys.version_info.major}.{sys.version_info.minor} {8*struct.calcsize(\'P\')}")'],
-                           capture_output=True, text=True, timeout=5)
-    if check.returncode or check.stdout.strip() != '3.11 64':
-        raise RuntimeError('Python 3.11 64비트 실행 파일을 선택해 주세요.')
-    return python
+    if selected:
+        commands = [[selected]]
+    else:
+        commands = [] if getattr(sys, 'frozen', False) else [[sys.executable]]
+        if os.name == 'nt':
+            local = Path(os.environ.get('LOCALAPPDATA', Path.home()))
+            commands.append([str(local / 'Programs/Python/Python311/python.exe')])
+            if launcher := shutil.which('py'):
+                commands.append([launcher, '-3.11'])
+        if sys.platform == 'darwin':
+            commands += [[path] for path in ('/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11',
+                                              '/opt/homebrew/bin/python3.11', '/usr/local/bin/python3.11')]
+        commands += [[tool] for name in ('python3.11', 'python3', 'python') if (tool := shutil.which(name))]
+    for command in commands:
+        try:
+            check = subprocess.run([*command, '-c', 'import sys, struct; print(f"{sys.version_info.major}.{sys.version_info.minor} {8*struct.calcsize(\'P\')}"); print(sys.executable)'],
+                                   capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        rows = check.stdout.strip().splitlines()
+        if not check.returncode and len(rows) == 2 and rows[0] == '3.11 64' and Path(rows[1]).is_absolute():
+            return rows[1]
+    raise RuntimeError('Python 3.11 64비트 실행 파일을 선택해 주세요.')
 
 
-def prepare_steps(config, *, root=ROOT, scene_presets=None, scene_voice=False):
-    node = available_node(config.get('node', ''))
+def prepare_steps(config, *, root=ROOT, node=None, scene_presets=None, scene_voice=False):
+    node = node or available_node(config.get('node', ''))
     python = available_python(config.get('python', ''))
     venv = runtime_python(root, config.get('python', ''))
     if not venv.is_file():
@@ -237,7 +265,7 @@ def prepare_steps(config, *, root=ROOT, scene_presets=None, scene_voice=False):
         if not npm_exe.is_file():
             raise RuntimeError('Node.js와 npm을 함께 설치해 주세요.')
         npm = [node, str(npm_exe.resolve())]
-    requirements = HERE / 'requirements-dev.txt'
+    requirements = root / 'integrations/ai-project/requirements-dev.txt'
     yield '연결 도구 설치', [str(venv), '-m', 'pip', 'install', '-r', str(requirements)]
     yield '언어 실행 도구 설치', [*npm, 'ci', '--no-fund', '--no-audit']
     download = [str(venv), str(root / 'model/fetch_runtime.py')]

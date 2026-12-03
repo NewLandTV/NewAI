@@ -1,0 +1,80 @@
+name: NewAI desktop packages
+
+on:
+  pull_request:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Desktop · ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-2025, platform: windows-x64, native: Release/newai_pcm.dll}
+          - {runner: macos-15, platform: macos-arm64, native: libnewai_pcm.dylib}
+          - {runner: macos-15-intel, platform: macos-x64, native: libnewai_pcm.dylib}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Prepare the desktop build dependencies
+        run: python -m pip install --only-binary=:all: -r integrations/ai-project/requirements-studio.txt -r integrations/ai-project/requirements-studio-audio.txt -r packaging/requirements.txt
+      - name: Check action policy and workbench interactions
+        shell: bash
+        run: |
+          python -m unittest discover -s test -p 'test_ua*.py'
+          python test/ua_studio_smoke.py
+          python test/ua_smd_smoke.py
+      - name: Compile the optional audio helper (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -S native -B "$env:RUNNER_TEMP/native" -A x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build "$env:RUNNER_TEMP/native" --config Release
+      - name: Compile the optional audio helper (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          cmake -S native -B "$RUNNER_TEMP/native" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/native"
+      - name: Build Windows installer and portable ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $compiler = "$env:RUNNER_TEMP/inno-setup.exe"
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_1/innosetup-6.7.1.exe'
+          Invoke-WebRequest -Uri $url -OutFile $compiler
+          if ((Get-FileHash $compiler -Algorithm SHA256).Hash -ne '4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0') { throw 'Compiler checksum mismatch' }
+          $inno = "$env:RUNNER_TEMP/inno"
+          $setup = Start-Process $compiler -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', "/DIR=`"$inno`"") -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { exit $setup.ExitCode }
+          python scripts/package-desktop.py "$env:RUNNER_TEMP/newai-desktop" --inno "$inno/ISCC.exe" --native "$env:RUNNER_TEMP/native/${{ matrix.native }}"
+      - name: Build and archive the macOS app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: python scripts/package-desktop.py "$RUNNER_TEMP/newai-desktop" --native "$RUNNER_TEMP/native/${{ matrix.native }}"
+      - name: Verify checksums, installation, icon and startup
+        shell: bash
+        run: python scripts/check-desktop.py "$RUNNER_TEMP/newai-desktop"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: newai-desktop-${{ matrix.platform }}
+          path: ${{ runner.temp }}/newai-desktop/
+          if-no-files-found: error
+          retention-days: 14
