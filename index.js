@@ -1,11 +1,11 @@
 // Require
 const { Client, GatewayIntentBits } = require("discord.js");
-const { Configuration, OpenAIApi } = require("openai");
+const { OpenAI } = require("openai");
 const { token, apiKey } = require("./config.json");
 
 // Constants
 const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent] });
-const openAI = new OpenAIApi(new Configuration({ apiKey: apiKey }));
+const openAI = new OpenAI({ apiKey: apiKey });
 const messages = [];
 
 // Client events
@@ -21,12 +21,12 @@ client.on("messageCreate", async message => {
     messages.push({ role: "user", content: message.content });
     console.log(`${message.member.displayName} : ${message.content}`);
 
-    const completion = await openAI.createChatCompletion({ model: "gpt-3.5-turbo", messages: messages });
+    const completion = await openAI.chat.completions.create({ model: "gpt-3.5-turbo", messages: messages });
 
-    messages.push({ role: "assistant", content: completion.data.choices[0].message.content });
-    console.log(`New AI : ${completion.data.choices[0].message.content}`);
+    messages.push({ role: "assistant", content: completion.choices[0].message.content });
+    console.log(`New AI : ${completion.choices[0].message.content}`);
 
-    await message.channel.send(completion.data.choices[0].message.content);
+    await message.channel.send(completion.choices[0].message.content);
 });
 
 client.login(token);
