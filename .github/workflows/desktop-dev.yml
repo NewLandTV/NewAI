@@ -62,6 +62,8 @@ jobs:
           python -m unittest discover -s test -p 'test_ua*.py'
           python test/ua_studio_smoke.py
           python test/ua_smd_smoke.py
+          python -m unittest discover -s test -p 'test_finetune.py'
+          python -m model.finetune --smoke
       - name: Compile the optional audio helper (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
