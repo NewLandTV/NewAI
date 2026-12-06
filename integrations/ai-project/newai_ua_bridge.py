@@ -131,10 +131,10 @@ class NewAIUABridge:
             else:
                 self._start_model()
 
-    def _answer(self, message, *, broadcast='', source=None, cancel=None):
+    def _answer(self, message, *, broadcast='', source=None, cancel=None, history=None, progress=None):
         if self.shared:
             return self.shared.request('answer', prompt=message, voice=self.voice, broadcast=broadcast,
-                                       source=source, cancel=cancel).strip()[:350]
+                                       source=source, cancel=cancel, history=history, progress=progress).strip()[:350]
         self._start_model()
         if broadcast:
             return self.worker.exchange({'prompt': message, 'history': [], 'voice': self.voice,
@@ -148,12 +148,12 @@ class NewAIUABridge:
             self.last_turn = monotonic()
         return text[:350]
 
-    def _response(self, message, *, broadcast='', source=None, cancel=None):
+    def _response(self, message, *, broadcast='', source=None, cancel=None, history=None, progress=None):
         if not isinstance(message, str) or not (text := message.strip()[:420]):
             return
         with self.lock:
             try:
-                result = self._answer(text, broadcast=broadcast, source=source, cancel=cancel)
+                result = self._answer(text, broadcast=broadcast, source=source, cancel=cancel, history=history, progress=progress)
             except (OSError, RuntimeError):
                 if self.worker:
                     self.worker.close()
@@ -166,8 +166,9 @@ class NewAIUABridge:
         """Ai-project Studio/CLI contract: an iterable of strings; never tool commands."""
         return self._response(message)
 
-    def broadcast_candidate(self, message, *, retry=False, source=None, cancel=None):
-        return self._response(message, broadcast='retry' if retry else 'first', source=source, cancel=cancel)
+    def broadcast_candidate(self, message, *, retry=False, source=None, cancel=None, history=None, progress=None):
+        return self._response(message, broadcast='retry' if retry else 'first', source=source, cancel=cancel,
+                              history=history, progress=progress)
 
     def transcribe(self, pcm, cancel):
         if not self.shared:

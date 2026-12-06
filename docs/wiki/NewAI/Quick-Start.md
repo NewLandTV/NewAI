@@ -2,7 +2,7 @@
 
 [NewAI 홈](Home.md) · [막혔을 때](Troubleshooting.md)
 
-이 문서는 v1.6.0 Windows ZIP을 기준으로 해요. `NewAI.exe`나 `NewAI.app`이 있는 검토판은 [v1.7.0-dev 시작하기](../../install-v1.7-dev.md)를 따라가세요.
+이 문서는 v1.6.0 Windows ZIP을 기준으로 해요. `NewAI.exe`나 `NewAI.app`이 있는 사전 출시판은 [v1.7.1-dev 시작하기](../../install-v1.7.1-dev.md)를 따라가세요.
 
 **목표:** 내장 Qwen을 CPU에서 열고 유아에게 첫 답을 받아요. 이 단계에는 Discord 계정, OBS, Ollama, NVIDIA 카드, 유료 모델 키가 필요 없어요.
 

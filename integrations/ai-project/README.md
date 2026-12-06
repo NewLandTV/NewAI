@@ -1,8 +1,8 @@
 # 유아(U.A.) · Ai-project 선택 모듈
 
-[Ai-project 입문 안내](../../docs/wiki/Ai-project/Home.md) · **[v1.7.0-dev 비설치형 NewAI 연결](../../docs/wiki/Ai-project/NewAI-Integration.md)**. 현재 작업대는 Ai-project 폴더에 모듈을 쓰지 않아요. 아래의 선택 모듈과 콘솔 명령은 기존 버전을 유지하려는 경우의 참고예요.
+[Ai-project 입문 안내](../../docs/wiki/Ai-project/Home.md) · **[v1.7.1-dev GUI와 선택형 CLI](../../docs/install-v1.7.1-dev.md)**. 파일 없이 여는 로컬 연결이 기본이에요. CLI가 필요할 때만 **방송 설정 → Ai-project → CLI 명령 추가**에서 별도 명령을 추가해요. Ai-project 원본 CLI나 DLL을 고치지 않아요. 아래의 나머지 선택 모듈과 콘솔은 이전 버전 참고용이에요.
 
-디스코드와 방송에 Ai-project는 필요하지 않아요. [v1.7.0-dev 작업대와 행동 리허설](../../docs/install-v1.7-dev.md)을 먼저 확인하세요. 이 문서의 기존 콘솔 경로는 Ai-project의 Studio 화면, `commands.ini`, 기존 방송 코드와 이전 명령을 바꾸지 않아요.
+디스코드와 방송에 Ai-project는 필요하지 않아요. 새 명령 `/run newai_broadcast`는 작업대에서 선택한 동일 진행석의 승인·취소만 전달해요. 이 문서의 기존 콘솔 경로도 Ai-project의 Studio 화면, `commands.ini`, 기존 방송 코드와 이전 명령을 바꾸지 않아요.
 
 ## 콘솔 리허설
 

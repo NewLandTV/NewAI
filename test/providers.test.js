@@ -95,6 +95,23 @@ test('provider failures are typed, listing can be unavailable, redirects cannot 
     });
 });
 
+test('broadcast takes visible text only, retries reasoning-only or blank responses without exposing scratchpads', async () => {
+    const { selection, endpointModel } = await import('../model/providers.mjs');
+    const contents = [
+        { content: ' ' }, { content: null, reasoning_content: '비공개 생각' }, { content: '<think>보이지 않는 생각' },
+        { content: '<think>숨긴 생각</think>첫 방송에 와 주셔서 감사합니다.' },
+        { content: '닫는 표식 앞 생각</think>환영합니다.', reasoning_content: '추가 생각' },
+    ];
+    const model = endpointModel(selection(specFor('openai-compatible', 'http://127.0.0.1:4567'),
+        { model: { provider: 'test', id: 'fixture' } }), {
+        request: async () => Response.json({ choices: [{ message: contents.shift() }] }),
+    });
+    const request = { prompt: '인사해 주세요', broadcast: 'first', source: 'host', agentPersona: 'dev' };
+    for (let i = 0; i < 3; i++) await assert.rejects(model.answer(request), { code: 'EMPTY_ANSWER' });
+    assert.equal((await model.answer(request)).text, '첫 방송에 와 주셔서 감사합니다.');
+    assert.equal((await model.answer(request)).text, '환영합니다.');
+});
+
 test('official OpenAI and Gemini use fixed endpoints, explicit permission, and no key or prompt in model-list URLs', async () => {
     const { selection, providerSpec, endpointModel } = await import('../model/providers.mjs');
     const answers = [

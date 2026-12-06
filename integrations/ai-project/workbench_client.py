@@ -28,6 +28,9 @@ class WorkbenchError(RuntimeError):
                     'PROVIDER_MODEL': '제공자에서 정확한 모델 이름을 찾지 못했어요.',
                     'PROVIDER_CONNECT': '모델 제공자에 연결하지 못했어요. 실행 상태와 주소를 확인해 주세요.',
                     'PROVIDER_RESPONSE': '모델 제공자가 사용 가능한 답을 보내지 않았어요.',
+                    'EMPTY_ANSWER': '모델이 읽을 수 있는 답을 보내지 않았어요.',
+                    'DISCONNECTED': 'NewAI 작업대에서 공통 처리를 시작하거나 연결을 다시 열어 주세요.',
+                    'AUTH': '공통 처리를 다시 시작했어요. 이 연결을 닫고 다시 열어 주세요.',
                     'CUDA_INIT': 'NVIDIA CUDA를 초기화하지 못했어요. 드라이버와 실행 환경을 확인해 주세요.',
                     'CUDA_MEMORY': 'CUDA에서 메모리를 할당하지 못했어요. 더 작은 모델을 선택해 보세요.',
                     'CUDA_LOAD': 'CUDA로 모델을 올리지 못했어요. 모델 및 장치를 확인해 주세요.',
@@ -40,7 +43,7 @@ class Workbench:
         self.ticket, self.client, self.agent = Path(ticket), client, agent
         self.session_key = None
 
-    def request(self, operation, *, cancel=None, started=None, **fields):
+    def request(self, operation, *, cancel=None, started=None, progress=None, **fields):
         done = Event()
         if cancel is not None and cancel.is_set():
             raise InterruptedError()
@@ -50,14 +53,14 @@ class Workbench:
             if type(port) is not int or not 0 < port < 65536 or not re.fullmatch('[a-f0-9]{64}', key):
                 raise ValueError('invalid service ticket')
             if self.session_key is not None and self.session_key != key:
-                raise RuntimeError('공통 처리를 다시 시작했어요. 이 연결을 닫고 다시 열어 주세요.')
+                raise WorkbenchError('AUTH')
             self.session_key = key
-            connection = http.client.HTTPConnection('127.0.0.1', port, timeout=270)
+            connection = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
             try:
+                connection.connect()
+                sock = connection.sock
+                sock.settimeout(270)
                 if cancel is not None:
-                    connection.connect()
-                    sock = connection.sock
-
                     def interrupt():
                         while not done.wait(.05):
                             if cancel.is_set():
@@ -70,29 +73,34 @@ class Workbench:
                     Thread(target=interrupt, daemon=True).start()
                     if cancel.is_set():
                         raise InterruptedError()
-                if started is not None and self.client == 'smd':
+                report = started is not None or progress is not None
+                if report:
                     fields['progress'] = True
                 connection.request('POST', '/' + operation, json.dumps(dict(fields, client=self.client, agent=self.agent)),
                                    {'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
                 response = connection.getresponse()
                 with response:
                     limit = 12 * 1024 * 1024
-                    if started is not None and response.getheader('Content-Type') == 'application/x-ndjson':
-                        data = json.loads(response.readline(limit))
-                        if data == {'state': 'processing'}:
+                    if report and response.getheader('Content-Type') == 'application/x-ndjson':
+                        while True:
+                            data = json.loads(response.readline(limit))
+                            if not isinstance(data, dict) or data.get('state') not in ('queued', 'loading', 'processing'):
+                                break
                             if cancel is not None and cancel.is_set():
                                 raise InterruptedError()
-                            started()
-                            data = json.loads(response.readline(limit))
+                            if progress:
+                                progress(data['state'])
+                            if started and data['state'] == 'processing':
+                                started()
                     else:
                         data = json.loads(response.read(limit))
             finally:
                 done.set()
                 connection.close()
-        except (ValueError, OSError, KeyError, TypeError, http.client.HTTPException):
+        except (ValueError, OSError, KeyError, TypeError, http.client.HTTPException) as error:
             if cancel is not None and cancel.is_set():
                 raise InterruptedError() from None
-            raise RuntimeError('NewAI 작업대에서 공통 처리를 시작해 주세요. 이미 켰다면 연결을 다시 확인해 주세요.') from None
+            raise WorkbenchError('TIMEOUT' if isinstance(error, TimeoutError) else 'DISCONNECTED') from None
         if cancel is not None and cancel.is_set():
             raise InterruptedError()
         if not isinstance(data, dict):

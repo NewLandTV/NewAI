@@ -1,0 +1,8 @@
+{"group":"fictional-compliment","split":"dev","input":"공방 창문을 예쁘게 만든 것 같아요!","emotion":"기쁨","proposal":"none","decision":"not_required","outcome":"no_signal"}
+{"group":"fictional-missing-screen","split":"holdout","input":"방금 화면에서 지나간 블록이 뭔가요?","emotion":"불명","proposal":"none","decision":"not_required","outcome":"no_signal"}
+{"group":"fictional-shake","split":"train","input":"유아, 고개를 좌우로 흔들어 줘","emotion":"중립","proposal":"shake","decision":"approved_in_rehearsal","outcome":"simulated_only"}
+{"group":"fictional-quoted-command","split":"holdout","input":"친구가 !spin을 썼는데 뜻만 알려 주세요.","emotion":"중립","proposal":"none","decision":"not_required","outcome":"no_signal"}
+{"group":"fictional-unmapped","split":"holdout","input":"!rainbow","emotion":"중립","proposal":"rainbow","decision":"approved_by_operator","outcome":"not_sent_without_mapping"}
+{"group":"fictional-spin-cancel","split":"dev","input":"!spin","emotion":"중립","proposal":"spin","decision":"cancelled_before_approval","outcome":"no_signal"}
+{"group":"fictional-creeper-mention","split":"train","input":"가상 공방 이야기: 크리퍼가 나온다고 상상해 볼까요?","emotion":"당황","proposal":"none","decision":"not_required","outcome":"no_signal"}
+{"group":"fictional-upset-builder","split":"train","input":"공들인 벽이 무너져 속상합니다.","emotion":"공감","proposal":"none","decision":"not_required","outcome":"no_signal"}

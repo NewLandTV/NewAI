@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
                                QTabWidget, QVBoxLayout, QWidget)
 
 from ua_action_panel import ActionPanel
-from ua_broadcast import AUTO_MESSAGES
+from ua_live_notes import LIVE_NOTES
 from ua_config import ConfigFile, ModelKeys, check_model, endpoint
 from ua_lanes import Lane, kill_task
 from ua_link_panel import LinkPanel
@@ -40,6 +40,7 @@ QWidget#bench QLabel#ribbon { color: #dcd4ff; font-weight: bold; }
 QLabel#status { background: #e6e2f4; padding: 10px; border-left: 3px solid #5a419c; }
 QTabBar::tab { padding: 9px 12px; background: #e6e2f4; border-bottom: 2px solid #c6bedb; }
 QTabBar::tab:selected { background: #fff; border-bottom: 3px solid #6045aa; font-weight: bold; }
+QTabWidget#subtabs QTabBar::tab { padding: 6px 11px; }
 QTabWidget::pane, QScrollArea { border: 1px solid #d4cde4; }
 QPushButton, QComboBox, QLineEdit { background: #fff; padding: 7px 10px; border: 1px solid #8d83a5; border-radius: 5px; }
 QPushButton:hover { background: #eae5fa; }
@@ -68,11 +69,6 @@ QFrame#signalBoard QLabel#trackState[phase="stopped"] { color: #75481c; font-wei
 QFrame#signalBoard QLabel#trackTime { font-family: "Consolas", monospace; color: #514969; font-size: 12px; }
 '''
 IDLE_CHOICES = {'normal': {'label': '보통'}, 'soft': {'label': '잔잔하게'}, 'off': {'label': '끔 · 립싱크만'}}
-LIVE_NOTES = {**AUTO_MESSAGES, 'start_error': '방송 연결을 열지 못했어요. 모델·YouTube·출력 설정을 확인해 주세요.',
-              'chat_error': 'YouTube 채팅 연결을 읽지 못했어요.', 'generating': '방송 답변을 만드는 중이에요…',
-              'no_draft': '새로 내보낼 초안이 없어요.', 'not_shared': '이 초안을 내보내지 않았어요.',
-              'emitting': '승인된 답변을 처리하고 있어요…', 'sent': '승인된 답을 내보냈어요.',
-              'rehearsed': '리허설에서만 확인했어요. OBS와 음성에는 내보내지 않았어요.'}
 DISCORD_STATUS = json.loads((ROOT / 'discord-status.json').read_text(encoding='utf-8'))
 VERSION = json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version']
 
@@ -98,6 +94,9 @@ class StudioPanel(QWidget):
         self.stage = ''
         self.output = ''
         self.broadcast_connected = self.broadcast_has_motion = self.broadcast_ready = False
+        self.broadcast_rehearsal = self.broadcast_console = self.broadcast_retryable = False
+        self.broadcast_pair = self.broadcast_phase = ''
+        self.pending_relay = None
         self.draft_id = None
         self.discord_lane = Lane(self, line=self.discord_line, ended=self.discord_ended)
         self.broadcast_lane = Lane(self, line=lambda text: self.live_line(text, broadcast=True), ended=self.broadcast_ended)
@@ -111,7 +110,7 @@ class StudioPanel(QWidget):
         self.unsaved = set()
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 18, 24, 18)
+        layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(9)
         bench = QWidget()
         bench.setObjectName('bench')
@@ -123,7 +122,8 @@ class StudioPanel(QWidget):
         header.addWidget(self.service_status)
         layout.addWidget(bench)
         self.tabs = QTabWidget()
-        self.tabs.setUsesScrollButtons(True)
+        self.tabs.setUsesScrollButtons(False)
+        self.tabs.tabBar().setAccessibleName('작업대 메뉴')
         layout.addWidget(self.tabs, 1)
         self.status = self.label('처음이라면 실행 준비에서 Python과 Node.js를 확인해 주세요.', 'status')
         self.status.setAccessibleName('설치 및 연결 상태')
@@ -142,12 +142,12 @@ class StudioPanel(QWidget):
         self.runtime_tab()
         self.model_tab()
         self.discord_tab()
+        self.broadcast_tabs = self.group('방송 설정')
         self.output_tab()
         self.apps_tab()
-        self.model_panel = ModelPanel(self, *self.tab('모델 연결', '제공자별 연결을 등록한 뒤 모델 목록과 실제 답변을 따로 시험해요.'))
         scene_tab = self.tab('SMD 장면', '가상 상황을 참고하는 비공개 장면이에요. 마이크·스피커는 직접 실행할 때만 사용해요.')
         self.scene = ScenePanel(self, *scene_tab, **({'audio_factory': audio_factory} if audio_factory else {}))
-        self.actions = ActionPanel(self, *self.tab('대화·행동', '유아에게 말을 건네고 동작이 감지·승인·실행되는 흐름을 확인해요.'))
+        self.actions = ActionPanel(self, *self.tab('대화·행동', '동작 예제로 먼저 연습하거나, 유아에게 로컬로 말을 걸어 보세요.'))
         self.refresh_agents()
         self.settings_notice = None
         self.refresh_settings_notice()
@@ -164,7 +164,16 @@ class StudioPanel(QWidget):
         widget.setWordWrap(True)
         return widget
 
-    def tab(self, name, intro):
+    def group(self, name):
+        tabs = QTabWidget()
+        tabs.setObjectName('subtabs')
+        tabs.setUsesScrollButtons(False)
+        tabs.tabBar().setExpanding(False)
+        tabs.tabBar().setAccessibleName(name + ' 하위 메뉴')
+        self.tabs.addTab(tabs, name)
+        return tabs
+
+    def tab(self, name, intro, *, tabs=None):
         outer = QWidget()
         frame = QVBoxLayout(outer)
         frame.setContentsMargins(1, 3, 1, 3)
@@ -180,7 +189,7 @@ class StudioPanel(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setWidget(page)
         frame.addWidget(scroll, 1)
-        self.tabs.addTab(outer, name)
+        (self.tabs if tabs is None else tabs).addTab(outer, name)
         return page_layout, form, frame
 
     def button(self, layout, text, action, *, primary=False, managed=True):
@@ -224,7 +233,9 @@ class StudioPanel(QWidget):
         return widget
 
     def model_tab(self):
-        layout, form, footer = self.tab('에이전트', '기본 유아는 그대로 쓸 수 있어요. 다른 이름과 말투를 쓰려면 에이전트를 추가하세요.')
+        self.agent_tabs = self.group('에이전트')
+        layout, form, footer = self.tab('프로필', '기본 유아는 그대로 쓸 수 있어요. 다른 이름과 말투를 쓰려면 에이전트를 추가하세요.',
+                                        tabs=self.agent_tabs)
         self.agent_picker = QComboBox()
         self.agent_picker.setAccessibleName('편집할 에이전트')
         form.addRow('편집할 에이전트', self.agent_picker)
@@ -263,6 +274,8 @@ class StudioPanel(QWidget):
         layout.addWidget(self.preview_result)
         layout.addStretch()
         self.service_button = self.button(footer, '공통 처리 시작', self.toggle_service, primary=True)
+        self.model_panel = ModelPanel(self, *self.tab('모델 연결', '연결을 등록한 뒤 모델 목록과 실제 답변을 따로 시험해요.',
+                                                     tabs=self.agent_tabs))
 
     def runtime_tab(self):
         layout, form, footer = self.tab('실행 준비', 'Python 3.11 64비트와 Node.js 24가 필요해요. 위치를 비워 두면 기존 설치를 자동으로 찾아요.')
@@ -306,32 +319,43 @@ class StudioPanel(QWidget):
         self.button(actions, '공통 처리 중지', self.stop_service)
 
     def output_tab(self):
-        layout, form, footer = self.tab('방송 출력', '음성을 켜면 말하는 속도에 맞춰 자막이 나타나요. 음성을 끄면 승인된 답을 한 번에 표시해요.')
+        layout, form, footer = self.tab('출력·진행석', '처음에는 리허설을 열어 보세요. YouTube 영상 ID 없이 질문하고, 승인해도 OBS·음성·캐릭터에는 보내지 않아요.',
+                                        tabs=self.broadcast_tabs)
         review = QFrame()
         review.setObjectName('liveReview')
         review_layout = QVBoxLayout(review)
         review_layout.addWidget(self.label('방송 진행석', 'sectionTitle'))
-        self.broadcast_status = self.label('방송 출력이 꺼져 있어요.', 'readout')
+        self.broadcast_mode = self.label('연결 안 됨 · 작업대에서 진행', 'note')
+        review_layout.addWidget(self.broadcast_mode)
+        self.broadcast_status = self.label('리허설 또는 실제 연결을 시작해 주세요.', 'readout')
         review_layout.addWidget(self.broadcast_status)
+        self.cli_copy = self.button(review_layout, 'Ai-project CLI 연결 코드 복사', self.copy_cli, managed=False)
+        self.cli_copy.hide()
         self.broadcast_input = QLineEdit()
         self.broadcast_input.setAccessibleName('방송 진행자 입력')
-        self.broadcast_input.setPlaceholderText('진행자 질문 또는 예: !spin')
+        self.broadcast_input.setPlaceholderText('예: 첫 방송에 어울리는 인사를 해 주세요.')
         self.broadcast_input.setMaxLength(420)
         review_layout.addWidget(self.broadcast_input)
-        self.broadcast_send = self.button(review_layout, '진행자 입력 보내기', self.broadcast_talk, managed=False)
-        self.broadcast_send.setEnabled(False)
+        inputs = QHBoxLayout()
+        review_layout.addLayout(inputs)
+        self.broadcast_send = self.button(inputs, '진행자로 보내기', self.broadcast_talk, managed=False)
+        self.viewer_send = self.button(inputs, '가상 시청자로 보내기', lambda: self.broadcast_talk(viewer=True), managed=False)
         self.broadcast_input.returnPressed.connect(self.broadcast_send.click)
-        self.broadcast_draft = self.label('수동 승인 모드의 답변 초안이 여기에 나와요.', 'note')
+        self.broadcast_draft = self.label('답변 초안이 여기에 나와요.', 'note')
+        self.broadcast_draft.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard)
         review_layout.addWidget(self.broadcast_draft)
         controls = QHBoxLayout()
         review_layout.addLayout(controls)
         self.broadcast_approve = self.button(controls, '이 답만 내보내기', lambda: self.broadcast_review(True), managed=False)
         self.broadcast_reject = self.button(controls, '내보내지 않기', lambda: self.broadcast_review(False), managed=False)
-        self.broadcast_approve.setEnabled(False)
-        self.broadcast_reject.setEnabled(False)
-        self.button(review_layout, '행동 감지와 승인 열기', lambda: self.tabs.setCurrentIndex(self.tabs.count() - 1), managed=False)
+        waiting = QHBoxLayout()
+        review_layout.addLayout(waiting)
+        self.cancel_answer = self.button(waiting, '이번 답변 취소', lambda: self.broadcast_lane.send({'op': 'cancel'}), managed=False)
+        self.retry_answer = self.button(waiting, '마지막 질문 다시 보내기', self.broadcast_retry, managed=False)
+        self.broadcast_controls()
         layout.insertWidget(1, review)
         self.agent_row(form, 'broadcast_agent')
+        form.addRow(self.label('실제 방송 연결에만 사용하는 설정', 'sectionTitle'))
         self.row(form, 'obs', 'OBS 자막 사용')
         self.row(form, 'obs_port', 'OBS 포트')
         self.row(form, 'obs_source', 'OBS 텍스트 소스 이름')
@@ -340,7 +364,7 @@ class StudioPanel(QWidget):
         self.row(form, 'vts', 'VTube Studio 움직임 사용')
         self.row(form, 'vts_port', 'VTube Studio 포트')
         self.row(form, 'vts_idle', '대기 움직임 강도', choices=IDLE_CHOICES)
-        self.row(form, 'video', 'YouTube 영상 ID (리허설은 비워 두기)')
+        self.row(form, 'video', 'YouTube 영상 ID (채팅을 받는 경우)')
         self.button(layout, 'VTube Studio 권한과 입력 확인', lambda: self.check('vts'))
         motion_tests = QHBoxLayout()
         layout.addLayout(motion_tests)
@@ -351,11 +375,17 @@ class StudioPanel(QWidget):
         self.button(layout, '시험 문구 소리 내어 재생', lambda: self.check('sound'))
         self.button(layout, 'OBS 비밀번호 보관', lambda: self.keep('obs'))
         self.button(layout, '보관한 OBS 비밀번호 지우기', lambda: self.forget('obs'))
+        self.auto_start = self.button(layout, '실제 연결 · 이번에만 자동 출력', lambda: self.launch_relay(automatic=True))
         layout.addStretch()
-        self.button(footer, '수동 승인으로 시작', self.launch_relay, primary=True)
-        self.button(footer, '이번 연결에서 자동 출력', lambda: self.launch_relay(automatic=True))
-        self.broadcast_stop = self.button(footer, '방송 연결 중지', self.stop_broadcast, managed=False)
+        self.cli_owner = QCheckBox('이번 연결은 Ai-project CLI에서 진행·승인')
+        footer.addWidget(self.cli_owner)
+        starts = QHBoxLayout()
+        footer.addLayout(starts)
+        self.button(starts, '리허설 시작', lambda: self.launch_relay(rehearsal=True), primary=True)
+        self.button(starts, '실제 연결 · 수동 승인', self.launch_relay)
+        self.broadcast_stop = self.button(starts, '이 연결 중지', self.stop_broadcast, managed=False)
         self.broadcast_stop.setEnabled(False)
+        self.cli_owner.toggled.connect(lambda checked: self.auto_start.setDisabled(checked))
 
     def discord_tab(self):
         layout, form, footer = self.tab('디스코드', '봇은 시작 명령을 보낸 사람의 말만 들어요. 녹음은 남기지 않고, 답변은 채널에 있는 사람이 함께 들어요.')
@@ -379,7 +409,8 @@ class StudioPanel(QWidget):
         self.discord_stop.setEnabled(False)
 
     def apps_tab(self):
-        layout, form, footer = self.tab('Ai-project', '설치하는 대신 두 프로그램을 연결해요. 사용자가 허용한 동안 이 PC에서만 열려요.')
+        layout, form, footer = self.tab('Ai-project', '파일 설치 없이 연결을 시험할 수 있어요. CLI로 진행하려는 경우에만 별도 명령을 추가해요.',
+                                        tabs=self.broadcast_tabs)
         self.agent_row(form, 'ai_agent')
         self.link_panel = LinkPanel(self, layout, form, footer)
 
@@ -715,8 +746,11 @@ class StudioPanel(QWidget):
                     event.set()
                     self.service_config = launch['config']
                     self.service_credential_version = launch['credentials']
-                    self.service_status.setText('공통 처리 켜짐 · 에이전트, 디스코드, Ai-project에서 사용할 수 있어요.')
+                    self.service_status.setText('공통 처리 켜짐 · 대화, 디스코드, 방송, Ai-project에서 함께 써요.')
                     self.service_button.setText('공통 처리 중지')
+                    if self.pending_relay:
+                        relay, self.pending_relay = self.pending_relay, None
+                        relay()
                 elif match := re.fullmatch(rb'NEWAI_MODEL_MS (\d{1,7})\s*', line):
                     self.last_timing.setText(f'개발 진단 · 최근 생성 시간 {int(match[1]):,} ms')
                     self.last_timing.show()
@@ -730,7 +764,11 @@ class StudioPanel(QWidget):
                 self.service = self.service_config = self.service_credential_version = None
                 self.service_status.setText('공통 처리 꺼짐 · 실행 도구를 준비한 뒤 다시 시작할 수 있어요.')
                 self.service_button.setText('공통 처리 시작')
-                self.stop_broadcast()
+                if self.pending_relay:
+                    self.pending_relay = None
+                    self.broadcast_ended(1, False, fallback='start_model')
+                else:
+                    self.stop_broadcast()
                 self.discord_lane.stop()
                 if self.link_panel.link:
                     self.link_panel.close()
@@ -846,6 +884,7 @@ class StudioPanel(QWidget):
             is_ua = self.agent_picker.currentData() == 'ua'
             for widget in self.agent_widgets:
                 widget.setEnabled(not is_ua)
+            self.auto_start.setDisabled(self.cli_owner.isChecked())
         self.progress.setVisible(value)
         self.stop.setVisible(value)
 
@@ -955,22 +994,25 @@ class StudioPanel(QWidget):
         self.start('디스코드용 로컬 도구 시험 중…', [available_node(config['node']), str(ROOT / 'index.js'), f'--check-{kind}'],
                    env, live='discord-check')
 
-    def launch_relay(self, *, automatic=False):
-        if self.broadcast_lane.process:
+    def launch_relay(self, *, rehearsal=False, automatic=False):
+        if self.broadcast_lane.process or self.pending_relay:
             raise RuntimeError('방송 연결이 이미 열려 있어요. 다른 모드로 시작하려면 먼저 방송만 중지해 주세요.')
         config = self.save()
-        flags = [f'--{key}' for key in ('obs', 'voice', 'vts') if config[key]]
+        console = self.cli_owner.isChecked()
+        if automatic and (rehearsal or console):
+            raise RuntimeError('리허설과 CLI 연결은 수동 승인만 사용해요.')
+        flags = ['--rehearsal'] if rehearsal else [f'--{key}' for key in ('obs', 'voice', 'vts') if config[key]]
+        if console:
+            flags.append('--console')
         voice_env = {}
         self.apply_agent_voice(config, 'broadcast_agent', voice_env, 'NEWAI_VOICE')
         if voice_env.get('NEWAI_VOICE') == '0' and '--voice' in flags:
             raise RuntimeError('방송에 선택한 에이전트의 음성을 켜거나 방송 음성 사용을 꺼 주세요.')
-        video = self.entries['video'].text().strip()
+        video = '' if rehearsal else self.entries['video'].text().strip()
         if video:
             if not re.fullmatch(r'[A-Za-z0-9_-]{11}', video):
                 raise RuntimeError('YouTube 주소 대신 영상 ID 11글자를 넣어 주세요.')
             flags.extend(['--video-id', video])
-        args = [self.checked_python(), '-u', str(HERE / 'ua_live.py'), *flags]
-        env = self.environ(config, 'obs' if config['obs'] else '')
         if automatic:
             if not video or not (config['obs'] or config['voice']):
                 raise RuntimeError('자동 출력은 YouTube 영상 ID와 OBS 자막 또는 음성을 켠 뒤 사용할 수 있어요.')
@@ -980,53 +1022,128 @@ class StudioPanel(QWidget):
                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                     QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
                 return
-            args.append('--auto')
-        self.shared_env(config, env)
-        command = self.job_command(args, stream=True)
-        self.motion_lane.shutdown()
-        if self.motion_lane.process:
-            raise RuntimeError('VTube Studio 시험 연결을 먼저 닫아 주세요.')
-        self.broadcast_has_motion = config['vts']
-        self.broadcast_status.setText('방송 연결을 준비하고 있어요. 아직 내보내지 않아요.')
+            flags.append('--auto')
+        if not (rehearsal or video or any(config[key] for key in ('obs', 'voice', 'vts'))):
+            raise RuntimeError('실제 연결은 YouTube 영상 ID 또는 출력 장치가 필요해요. 연결 없이 시험하려면 리허설을 시작해 주세요.')
+        command = self.job_command([self.checked_python(), '-u', str(HERE / 'ua_live.py'), *flags], stream=True)
+        env = self.environ(config, 'obs' if not rehearsal and config['obs'] else '')
+        settings = self.service_settings(config)
+        if self.service and (self.service_launch['config'] != settings or
+                             self.service_launch['credentials'] != self.credential_version):
+            raise RuntimeError('설정이 바뀌었어요. 실행 준비에서 공통 처리를 중지한 뒤 다시 시작해 주세요.')
+        if not rehearsal and config['vts'] and self.motion_lane.process:
+            raise RuntimeError('대화·행동에서 VTube Studio 시험 연결을 먼저 닫아 주세요.')
+        if not self.service:
+            self.start_service(snapshot=config)
+        self.broadcast_rehearsal, self.broadcast_console = rehearsal, console
+        self.broadcast_has_motion = not rehearsal and config['vts']
+        self.broadcast_mode.setText(('비송출 리허설 · 장비 연결 없음' if rehearsal else '실제 연결 · ' + ('시청자 자동 답변' if automatic else '수동 승인')) +
+                                    (' · Ai-project CLI' if console else ' · 작업대'))
+        self.broadcast_status.setText('모델과 연결을 준비하고 있어요. 아직 내보내지 않아요.')
+        self.cli_owner.setEnabled(False)
         self.broadcast_stop.setEnabled(True)
-        self.broadcast_lane.start(command, env, ROOT, stream=True)
-        self.actions.configure()
+
+        def launch():
+            try:
+                self.shared_env(config, env)
+                self.broadcast_lane.start(command, env, ROOT, stream=True)
+                self.actions.configure()
+            except (OSError, RuntimeError, ValueError):
+                self.broadcast_ended(1, False, fallback='start_model')
+                raise
+
+        if self.service_config is None:
+            self.pending_relay = lambda: self.call(launch)
+        else:
+            launch()
 
     def stop_broadcast(self):
+        if self.pending_relay:
+            self.pending_relay = None
+            self.broadcast_ended(0, True)
         if self.broadcast_lane.process:
             self.broadcast_ready = self.broadcast_connected = False
-            self.broadcast_send.setEnabled(False)
             self.clear_draft()
-            self.broadcast_status.setText('방송만 중지하는 중이에요…')
+            self.clear_cli()
+            self.broadcast_status.setText('이 연결만 중지하는 중이에요…')
             self.broadcast_lane.stop()
-            self.actions.connection_closed()
+            if self.broadcast_has_motion:
+                self.actions.connection_closed()
 
-    def broadcast_ended(self, code, requested):
+    def broadcast_ended(self, code, requested, fallback='start_error'):
+        motion = self.broadcast_has_motion
         self.broadcast_ready = self.broadcast_connected = self.broadcast_has_motion = False
-        self.broadcast_send.setEnabled(False)
+        self.broadcast_rehearsal = self.broadcast_console = self.broadcast_retryable = False
         self.broadcast_stop.setEnabled(False)
+        self.cli_owner.setEnabled(True)
         self.broadcast_input.clear()
         self.clear_draft()
-        self.actions.connection_closed()
-        self.broadcast_status.setText('방송 연결을 닫았어요.' if requested or code == 0 else LIVE_NOTES['start_error'])
+        self.clear_cli()
+        if motion:
+            self.actions.connection_closed()
+        self.broadcast_mode.setText('연결 안 됨 · 작업대에서 진행')
+        if requested or self.broadcast_phase not in ('start_model', 'start_obs', 'chat_error', 'console_left', 'disconnected', 'busy', 'timed_out'):
+            self.broadcast_status.setText('연결을 닫았어요.' if requested or code == 0 else LIVE_NOTES[fallback])
+        self.broadcast_phase = ''
+        self.actions.configure()
+
+    def clear_cli(self):
+        clipboard = QApplication.clipboard()
+        if self.broadcast_pair and clipboard.text() == self.broadcast_pair:
+            clipboard.clear()
+        self.broadcast_pair = ''
+        self.cli_copy.hide()
+
+    def copy_cli(self):
+        if self.broadcast_pair:
+            QApplication.clipboard().setText(self.broadcast_pair)
+            self.broadcast_status.setText('연결 코드를 복사했어요. Ai-project CLI에서 /run newai_broadcast를 입력하고 붙여 넣어 주세요.')
+
+    def broadcast_controls(self):
+        local = self.broadcast_ready and not self.broadcast_console
+        waiting = self.broadcast_phase in ('queued', 'loading', 'generating', 'auto_retry', 'emitting', 'cancelling')
+        idle = local and not waiting and not self.draft_id
+        self.broadcast_input.setEnabled(idle)
+        self.broadcast_send.setEnabled(idle)
+        self.viewer_send.setVisible(self.broadcast_rehearsal and not self.broadcast_console)
+        self.viewer_send.setEnabled(idle)
+        self.cancel_answer.setEnabled(local and (waiting and self.broadcast_phase != 'cancelling' or bool(self.draft_id)))
+        self.retry_answer.setEnabled(idle and self.broadcast_retryable)
+        self.broadcast_approve.setEnabled(local and bool(self.draft_id))
+        self.broadcast_reject.setEnabled(local and bool(self.draft_id))
 
     def clear_draft(self):
         self.draft_id = None
         self.broadcast_draft.setText('다음 답변 초안을 기다려요.')
-        self.broadcast_approve.setEnabled(False)
-        self.broadcast_reject.setEnabled(False)
+        self.broadcast_controls()
 
     def broadcast_review(self, approve):
-        if self.draft_id and self.broadcast_lane.send({'op': 'review', 'id': self.draft_id, 'approve': approve}):
+        if not self.broadcast_console and self.draft_id and self.broadcast_lane.send({'op': 'review', 'id': self.draft_id, 'approve': approve}):
+            self.broadcast_phase = 'emitting' if approve else 'cancelling'
             self.clear_draft()
 
-    def broadcast_talk(self):
-        if self.broadcast_ready and (text := self.broadcast_input.text().strip()):
-            if self.broadcast_lane.send({'op': 'talk', 'text': text}):
-                self.broadcast_input.clear()
+    def broadcast_talk(self, *, viewer=False):
+        if not self.broadcast_send.isEnabled() or (viewer and not self.broadcast_rehearsal):
+            return
+        if not (text := self.broadcast_input.text().strip()):
+            self.broadcast_status.setText('보낼 질문을 입력해 주세요.')
+        elif self.broadcast_lane.send({'op': 'viewer' if viewer else 'talk', 'text': text}):
+            self.broadcast_input.clear()
+            self.set_broadcast_phase('queued')
+
+    def broadcast_retry(self):
+        if self.retry_answer.isEnabled() and self.broadcast_lane.send({'op': 'retry'}):
+            self.set_broadcast_phase('queued')
+
+    def set_broadcast_phase(self, code, retry=False):
+        self.broadcast_phase, self.broadcast_retryable = code, retry
+        self.broadcast_status.setText(LIVE_NOTES[code])
+        if code == 'queued':
+            self.broadcast_draft.setText('다음 답변 초안을 기다려요.')
+        self.broadcast_controls()
 
     def toggle_motion(self):
-        if self.broadcast_lane.process:
+        if self.broadcast_has_motion:
             raise RuntimeError('방송 출력 연결에서 VTube Studio를 사용해 주세요.')
         if self.motion_lane.process:
             self.motion_lane.stop()
@@ -1044,7 +1161,7 @@ class StudioPanel(QWidget):
             self.actions.motion_status.setText('시험 연결을 열지 못했어요. 실행 도구와 VTube Studio를 준비해 주세요.')
 
     def action_lane(self):
-        if self.broadcast_lane.process:
+        if self.broadcast_lane.process and self.broadcast_has_motion:
             return self.broadcast_lane
         if self.motion_lane.process:
             return self.motion_lane
@@ -1062,24 +1179,38 @@ class StudioPanel(QWidget):
             kind = data.get('event')
         except (ValueError, AttributeError):
             return
-        if kind in ('actions', 'catalog', 'motion'):
+        if kind in ('actions', 'catalog', 'motion') and (not broadcast or self.broadcast_has_motion):
             self.actions.motion_event(data)
         elif broadcast and kind == 'ready':
             self.broadcast_ready = True
-            self.broadcast_connected = data.get('live') is True and self.broadcast_has_motion
-            self.broadcast_send.setEnabled(True)
-            self.broadcast_status.setText(('이번 연결 자동 출력' if data.get('automatic') else '수동 승인 모드') +
-                                          (' · 외부 모델에 질문을 보낼 수 있어요.' if data.get('remote') else ' · 진행자 입력을 받을 수 있어요.'))
+            self.broadcast_connected = data.get('live') is True and self.broadcast_has_motion and not self.broadcast_console
+            if data.get('remote'):
+                self.broadcast_mode.setText(self.broadcast_mode.text() + ' · 허용된 외부 모델 사용')
+            self.broadcast_phase = ''
+            self.broadcast_status.setText('Ai-project CLI에서 연결 코드를 입력해 주세요.' if self.broadcast_console else '질문을 보내고 답변을 검토해 보세요.')
+            self.broadcast_approve.setText('리허설에서 확인' if self.broadcast_rehearsal else '이 답만 내보내기')
+            self.broadcast_reject.setText('초안 거절')
+            self.broadcast_controls()
             self.actions.configure()
+        elif broadcast and kind == 'pair' and self.broadcast_console:
+            self.broadcast_pair = data['code']
+            self.cli_copy.show()
+        elif broadcast and kind == 'paired':
+            self.clear_cli()
+            self.broadcast_status.setText('Ai-project CLI에서만 질문을 보내고 답을 승인할 수 있어요.')
         elif broadcast and kind == 'draft':
             self.draft_id = data['id']
+            self.broadcast_phase = 'review'
+            source = ('가상 시청자' if self.broadcast_rehearsal else '시청자') if data.get('source') == 'viewer' else '진행자'
+            self.broadcast_status.setText(f'{source} 답변 · ' + ('CLI에서 초안을 검토해 주세요.' if self.broadcast_console else '초안을 확인하고 승인하거나 거절해 주세요.'))
             self.broadcast_draft.setText(data['text'])
-            self.broadcast_approve.setEnabled(True)
-            self.broadcast_reject.setEnabled(True)
+            self.broadcast_controls()
         elif broadcast and kind == 'draft_closed' and data['id'] == self.draft_id:
             self.clear_draft()
         elif broadcast and kind == 'status' and data.get('code') in LIVE_NOTES:
-            self.broadcast_status.setText(LIVE_NOTES[data['code']])
+            self.set_broadcast_phase(data['code'], data.get('retry') is True)
+        elif broadcast and kind == 'preview':
+            self.broadcast_draft.setText(data['text'])
 
     @staticmethod
     def apply_agent_voice(config, field, env, key):
@@ -1189,6 +1320,9 @@ class StudioPanel(QWidget):
         self.release_job.stop()
         self.scene.close()
         self.actions.reset_chat()
+        self.actions.demo.stop()
+        self.pending_relay = None
+        self.clear_cli()
         self.link_panel.close()
         for lane in (self.broadcast_lane, self.motion_lane, self.discord_lane):
             lane.shutdown()
@@ -1218,7 +1352,7 @@ def smoke_window(app, window):
         window.tabs.setCurrentIndex(index)
         app.processEvents()
     icon = window.windowIcon().pixmap(48, 48)
-    success = window.tabs.count() == 8 and window.isVisible() and not icon.isNull()
+    success = window.tabs.count() == 6 and window.broadcast_tabs.count() == 2 and window.isVisible() and not icon.isNull()
     window.close()
     return 0 if success else 1
 
@@ -1226,6 +1360,6 @@ def smoke_window(app, window):
 if __name__ == '__main__':
     app = QApplication(sys.argv)
     window = create_panel()
-    window.resize(660, 760)
+    window.resize(860, 820)
     window.show()
     sys.exit(smoke_window(app, window) if '--smoke' in sys.argv else app.exec())

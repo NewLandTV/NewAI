@@ -37,7 +37,7 @@ $practice = Join-Path $env:USERPROFILE 'NewAI-가상리허설.jsonl'
 
 ## 3. 선택 · 출력 승인이나 마이크를 따로 시험
 
-- **출력:** 먼저 송출을 켜지 않은 로컬 OBS에서 **방송 출력 → 수동 승인으로 시작**으로 확인하세요. v1.7.0-dev 작업대는 **이 답만 내보내기**와 **내보내지 않기**, 기존 진행자 콘솔은 `/approve`와 `/reject`를 써요. 승인한 초안만 내보내며 OBS의 송출 자체를 시작하지 않아요. [행동 리허설](../../install-v1.7-dev.md) · [OBS·음성과 VTube Studio 연결](../../../integrations/ai-project/README.md#방송-릴레이).
+- **출력:** v1.7.1-dev에서는 **방송 설정 → 출력·진행석 → 리허설 시작**으로 ID도 장비도 없이 승인까지 시험해요. 그다음 송출을 켜지 않은 로컬 OBS에서 **실제 연결 · 수동 승인**을 확인하세요. 승인한 초안만 내보내며 OBS의 송출 자체를 시작하지 않아요. [리허설·행동·선택형 CLI 안내](../../install-v1.7.1-dev.md) · [OBS·음성과 VTube Studio 연결](../../../integrations/ai-project/README.md#방송-릴레이).
 - **마이크:** 진행자 콘솔에서만, 방송 에이전트의 음성과 [Whisper·Canora 음성 도구](../../../README.md#새-문맥음성-모드-실행), `ffmpeg`를 준비한 뒤 `--mic-device '마이크 이름'`을 추가해요. Windows에서 `ffmpeg -list_devices true -f dshow -i dummy`의 오디오 목록을 참고해요. macOS는 AVFoundation 오디오 번호, Linux는 PulseAudio/PipeWire의 마이크 소스를 써요. 스피커 모니터가 아닌 실제 마이크를 고르고, `/mic`을 보낼 때만 최대 5초 들어요. 재생과 겹치지 않으며 녹음을 파일로 남기지 않아요.
 - **실방송:** NewAI의 `--video-id` 연결은 연결 후 새 `!ua 질문`만 읽어요. 기본은 수동 승인이고 자동 출력은 별도 선택한 이번 연결에만 적용돼요. 자동 검사는 말투·사실 오류나 모든 부적절한 표현을 걸러 주지 않아요. 외부 모델을 쓴다면 [전송되는 내용](Model-Providers.md#선택--다른-컴퓨터나-외부-제공자에-보낼-때)도 먼저 확인해요.
 

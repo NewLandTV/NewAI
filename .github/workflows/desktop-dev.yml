@@ -3,11 +3,29 @@ name: NewAI desktop packages
 on:
   pull_request:
     branches: [develop]
+  push:
+    branches: [develop]
+    paths: [package.json]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  relay:
+    name: Shared model and relay contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - name: Test shared inference, cancellation and output review without training
+        run: node --test test/workbench.test.js test/providers.test.js test/ua-persona.test.js
   package:
     name: Desktop · ${{ matrix.platform }}
     strategy:

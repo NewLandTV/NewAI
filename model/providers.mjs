@@ -151,12 +151,18 @@ export function endpointModel(spec, { request = fetch, env = process.env, creden
                 ollama ? '/api/chat' : '/chat/completions', { payload, signal: req.signal,
                 timeout: req.voice ? deadline.voice : deadline.text });
             const parts = data?.candidates?.[0]?.content?.parts;
+            const message = ollama ? data?.message : data?.choices?.[0]?.message;
             const generated = gemini ? (Array.isArray(parts) && parts.filter(part => !part?.thought && typeof part?.text === 'string')
-                .map(part => part.text).join('')) : ollama ? data?.message?.content : data?.choices?.[0]?.message?.content;
-            if (typeof generated !== 'string') throw fault('PROVIDER_RESPONSE');
-            const text = publicText(generated, req.voice ? 180 : 800);
-            if (!text) throw fault('PROVIDER_RESPONSE');
-            return { text: dev ? shortUA(text, req.voice ? 105 : 220) : text, generation_ms: Math.round(performance.now() - start) };
+                .map(part => part.text).join('')) : message?.content;
+            const empty = req.broadcast ? 'EMPTY_ANSWER' : 'PROVIDER_RESPONSE';
+            if (typeof generated !== 'string') throw fault((message && generated == null || gemini && Array.isArray(data?.candidates)) ? empty : 'PROVIDER_RESPONSE');
+            // Compatible endpoints may embed the scratchpad in content instead of a separate field.
+            const closedThought = [...generated.matchAll(/<\/think\s*>/gi)].at(-1);
+            const visible = closedThought ? generated.slice(closedThought.index + closedThought[0].length) : generated;
+            const raw = publicText(visible, req.voice ? 180 : 800);
+            const text = dev ? shortUA(raw, req.voice ? 105 : 220) : raw;
+            if (!text) throw fault(empty);
+            return { text, generation_ms: Math.round(performance.now() - start) };
         },
     };
 }

@@ -2,11 +2,11 @@
 from collections import deque
 from time import monotonic
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMessageBox, QPlainTextEdit, QVBoxLayout)
 
-from ua_actions import LABELS, NOTES, SOURCE, detect
+from ua_actions import ActionQueue, LABELS, NOTES, SOURCE, detect
 from ua_config import endpoint
 from ua_panel import Job, button, label
 from ua_vts import MESSAGES
@@ -24,6 +24,11 @@ class ActionPanel:
         self.model = ''
         self.latest_catalog = ('', {}, False)
         self.auto_kind = None
+        self.simulation = ActionQueue(lifetime=60)
+        self.demo = QTimer(studio)
+        self.demo.setSingleShot(True)
+        self.demo.timeout.connect(self.reset_demo)
+        self.rehearse(layout)
 
         self.chat = QPlainTextEdit()
         self.chat.setReadOnly(True)
@@ -39,6 +44,8 @@ class ActionPanel:
         row = QHBoxLayout()
         form.addRow(row)
         self.send = button(row, '유아에게 보내기', lambda: studio.call(self.ask), primary=True)
+        self.cancel_chat = button(row, '답변 취소', self.stop_answer)
+        self.cancel_chat.setEnabled(False)
         button(row, '대화 초기화', self.reset_chat)
         self.text.returnPressed.connect(self.send.click)
         self.chat_state = label('이 대화는 방송·디스코드에 나오지 않아요.', 'note')
@@ -48,7 +55,8 @@ class ActionPanel:
         flow.setObjectName('actionFlow')
         track = QVBoxLayout(flow)
         track.setContentsMargins(12, 10, 12, 10)
-        track.addWidget(label('행동 신호 · 감지 / 검토 / 실행', 'sectionTitle'))
+        track.addWidget(label('실제 장치 · 감지 / 검토 / 신호 보내기', 'sectionTitle'))
+        track.addWidget(label('시험 연결을 열고 감지와 실행을 켜세요. 위의 문장을 시험한 뒤 대기 목록에서 승인해요.', 'note'))
         switches = QHBoxLayout()
         track.addLayout(switches)
         self.detect = QCheckBox('행동 감지')
@@ -63,7 +71,7 @@ class ActionPanel:
         check = QHBoxLayout()
         track.addLayout(check)
         check.addWidget(self.motion_status, 1)
-        button(check, '입력한 말에서 행동 시험', self.test_text)
+        button(check, '입력한 말에서 감지', self.test_text)
         self.queue = QListWidget()
         self.queue.setAccessibleName('실행 차례를 기다리는 행동')
         self.queue.setFixedHeight(90)
@@ -111,6 +119,58 @@ class ActionPanel:
         self.catalog('', {}, False)
         self.configure()
 
+    def rehearse(self, layout):
+        sample = QFrame()
+        sample.setObjectName('actionFlow')
+        flow = QVBoxLayout(sample)
+        flow.addWidget(label('동작 튜토리얼 · 장비 없이 연습', 'sectionTitle'))
+        flow.addWidget(label('예제를 누르면 감지해요. 승인하면 모의 실행에만 표시되고 VTube Studio에는 아무 신호도 보내지 않아요.', 'note'))
+        choices = QHBoxLayout()
+        flow.addLayout(choices)
+        for title, text in (('고개 흔들기', '고개를 흔들어 줘'), ('!spin', '!spin'), ('!rainbow', '!rainbow')):
+            button(choices, title, lambda _checked=False, sample=text: self.run_demo(sample))
+        self.demo_state = label('1 감지 대기  →  2 승인 대기  →  3 모의 실행 대기', 'readout')
+        flow.addWidget(self.demo_state)
+        controls = QHBoxLayout()
+        flow.addLayout(controls)
+        self.demo_approve = button(controls, '모의 동작 승인', lambda: self.decide_demo(True))
+        self.demo_skip = button(controls, '건너뛰기', lambda: self.decide_demo(False))
+        self.demo_approve.setEnabled(False)
+        self.demo_skip.setEnabled(False)
+        layout.insertWidget(1, sample)
+
+    def reset_demo(self):
+        self.simulation.connection(False)
+        self.demo_approve.setEnabled(False)
+        self.demo_skip.setEnabled(False)
+        self.demo_state.setText('승인 시간이 지나 모의 요청을 비웠어요. 위 예제를 다시 눌러 보세요.')
+
+    def run_demo(self, sample):
+        self.simulation.connection(False)
+        self.simulation.connection(True)
+        self.simulation.configure(True, True)
+        self.simulation.offer(sample, 'local')
+        row, = self.simulation.snapshot()['pending']
+        self.demo_state.setText(f"1 감지: {LABELS[row['kind']]}  →  2 승인 대기  →  3 미실행")
+        self.demo_approve.setEnabled(True)
+        self.demo_skip.setEnabled(True)
+        self.demo.start(59_000)
+
+    def decide_demo(self, approve):
+        rows = self.simulation.snapshot()['pending']
+        if not rows:
+            self.reset_demo()
+            return
+        self.demo.stop()
+        self.simulation.decide(rows[0]['id'], approve)
+        if row := self.simulation.take():
+            self.simulation.finish(row, 'simulated')
+            self.demo_state.setText(f'1 감지: {LABELS[row.kind]}  →  2 승인됨  →  3 모의 실행 완료 · 실제 신호 없음')
+        else:
+            self.demo_state.setText('1 감지됨  →  2 건너뜀  →  3 미실행')
+        self.demo_approve.setEnabled(False)
+        self.demo_skip.setEnabled(False)
+
     def ask(self):
         if self.job.busy:
             return
@@ -125,15 +185,20 @@ class ActionPanel:
             self.history.clear()
         history = list(self.history)
         self.send.setEnabled(False)
+        self.cancel_chat.setEnabled(True)
         self.text.clear()
         provider = config['providers'].get(config['ua_model'].get('provider'))
         remote = provider and not endpoint(provider)[1]
-        self.chat_state.setText('허용한 외부 모델로 질문과 최근 문답을 보내고 있어요…' if remote else '유아가 답을 준비하고 있어요…')
+        self.chat_state.setText('질문이 대기 중이에요.' + (' 생성할 때 허용한 외부 모델로 최근 문답도 보내요.' if remote else ''))
 
         def done(state, value):
             self.send.setEnabled(True)
+            self.cancel_chat.setEnabled(False)
             if state != 'done' or not isinstance(value, str) or not value.strip():
-                self.chat_state.setText(str(value) if state == 'failed' else '이번 대화를 마쳤어요. 다시 질문할 수 있어요.')
+                if state != 'stopped' and not self.text.text():
+                    self.text.setText(text)
+                if state != 'stopped':
+                    self.chat_state.setText(str(value) if state == 'failed' else '빈 답을 받았어요. 질문을 다시 보낼 수 있어요.')
                 return
             self.history.append({'user': text, 'assistant': value.strip()[:500]})
             self.last = monotonic()
@@ -143,7 +208,13 @@ class ActionPanel:
             if self.detect.isChecked() and detect(value.strip(), spoken=True):
                 self.inspect(value.strip(), spoken=True)
 
-        self.job.start(lambda cancel, _: connect(cancel).request('answer', prompt=text, history=history, cancel=cancel), done)
+        self.job.start(lambda cancel, started: connect(cancel).request('answer', prompt=text, history=history, cancel=cancel,
+                                                                      started=started), done,
+                       progress=lambda: self.chat_state.setText('유아가 답변을 만드는 중이에요…'))
+
+    def stop_answer(self):
+        self.job.stop()
+        self.chat_state.setText('답변을 취소했어요. 새 질문을 보낼 수 있어요.')
 
     def reset_chat(self):
         self.job.stop()
@@ -184,7 +255,7 @@ class ActionPanel:
         self.auto_button.setText('자동 동작 중지' if self.auto_kind else '선택한 동작 자동 허용')
         can_reload = bool(self.studio.action_lane())
         self.reload_keys.setEnabled(can_reload)
-        self.motion.setEnabled(not self.studio.broadcast_lane.process)
+        self.motion.setEnabled(not self.studio.broadcast_has_motion)
         self.motion.setText('시험 연결 닫기' if self.studio.motion_lane.process else 'VTube Studio 시험 연결')
         self.studio.send_action({'op': 'configure', 'detect': detecting, 'execute': self.execute.isChecked(),
                                  'auto': [self.auto_kind] if self.auto_kind else [], 'bindings': self.studio.config['action_bindings']})

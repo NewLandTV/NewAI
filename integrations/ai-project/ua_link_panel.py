@@ -1,7 +1,9 @@
 """Visible opt-in pairing and a real loopback test, without any target folder access."""
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit
+from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QLineEdit
+from pathlib import Path
 
+from install import install
 from ua_config import check_model, endpoint
 from ua_local_link import ADDRESS, LocalLink, request
 from ua_panel import Job, button, label
@@ -36,11 +38,29 @@ class LinkPanel:
         self.prompt.returnPressed.connect(self.talk.click)
         self.reply = label('여기서 연결과 답을 시험할 수 있어요. 실제 Ai-project가 붙었다는 뜻은 아니에요.', 'note')
         layout.addWidget(self.reply)
-        layout.addStretch()
         self.toggle = button(footer, '이 PC에서 연결 열기', lambda: studio.call(self.toggle_link), primary=True)
+        layout.addWidget(label('선택 사항 · Ai-project CLI 진행', 'sectionTitle'))
+        layout.addWidget(label('명령을 추가한 뒤 출력·진행석에서 CLI 진행을 선택하고 연결을 시작하세요. Ai-project 콘솔의 /run newai_broadcast에서 이번 연결 코드를 입력해요. 기존 파일과 DLL은 바뀌지 않아요.', 'note'))
+        button(layout, 'Ai-project에 CLI 명령 추가…', self.install_console)
+        self.install_state = label('', 'note')
+        layout.addWidget(self.install_state)
+        layout.addStretch()
         self.timer = QTimer(studio)
         self.timer.setInterval(350)
         self.timer.timeout.connect(self.refresh)
+
+    def install_console(self):
+        folder = QFileDialog.getExistingDirectory(self.studio, 'Ai-project 최상위 폴더 선택')
+        if not folder:
+            return
+        try:
+            install(Path(folder), broadcast_cli=True)
+        except (ValueError, FileExistsError) as error:
+            self.install_state.setText(str(error))
+        except OSError:
+            self.install_state.setText('명령을 추가하지 못했어요. 폴더의 쓰기 권한을 확인해 주세요.')
+        else:
+            self.install_state.setText('명령을 준비했어요. 출력·진행석에서 이번 연결의 CLI 진행을 선택하세요.')
 
     def toggle_link(self):
         if self.link:

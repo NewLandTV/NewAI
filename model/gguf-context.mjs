@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getLlama, LlamaCompletion, LlamaLogLevel } from 'node-llama-cpp';
-import { shortUA, UA_SCENE_PROFILE, UA_SYSTEM, uaBoundary } from './ua-persona.mjs';
+import { shortUA, UA_BROADCAST_PROFILE, UA_SCENE_PROFILE, UA_SYSTEM, uaBoundary } from './ua-persona.mjs';
 
 const presets = JSON.parse(await readFile(new URL('./ua-presets.json', import.meta.url), 'utf8'));
 
@@ -55,9 +55,10 @@ export function policy(prompt, history, ua = false) {
 
 export function systemMessage(voice, persona, broadcast, instructions, source, scene, privateScene) {
     const dev = persona === 'dev';
-    const system = (dev ? (privateScene ? UA_SCENE_PROFILE : UA_SYSTEM) : persona ? LEGACY_UA_PREAMBLE : PREAMBLE) + (voice ?
+    const isBroadcast = broadcast === 'first' || broadcast === 'retry';
+    const system = (dev ? (privateScene ? UA_SCENE_PROFILE : isBroadcast ? UA_BROADCAST_PROFILE : UA_SYSTEM) : persona ? LEGACY_UA_PREAMBLE : PREAMBLE) + (voice ?
         (dev ? '\n말로 듣기 좋은 짧은 두 문장 이내로 답하세요.' : '\n음성 답변이므로 한두 문장으로 말하고 마크다운은 쓰지 마세요.') : '');
-    const publicStyle = broadcast === 'first' || broadcast === 'retry' ?
+    const publicStyle = isBroadcast ?
         '\n이 답변은 공개 방송에 사용해요. 욕설·비하·변형 표현을 인용하거나 따라 쓰지 말고, ' +
         (dev ? '상대와 관계없이 공손체(-ㅂ니다/-습니다) 한두 문장으로 답하세요.' : '누구에게나 들려줄 수 있는 해요체 한두 문장으로 답하세요.') +
         (broadcast === 'retry' ? '\n질문의 문제 표현을 반복하지 말고 뜻만 중립적인 새 문장으로 답하세요. 안전하게 답할 수 없다면 짧게 다른 질문을 부탁하세요.' : '') : '';
@@ -149,7 +150,7 @@ export async function openModel(filename, { persona = false, guardedUA = true, a
             const before = sequence.tokenMeter?.usedOutputTokens;
             try {
                 let first;
-                const maxTokens = agentDev ? (request.voice ? 54 : privateScene ? 64 : 92) : (request.voice ? 75 : 130);
+                const maxTokens = agentDev ? (request.voice ? 54 : privateScene || request.broadcast ? 64 : 92) : (request.voice ? 75 : 130);
                 const text = await completion.generateCompletion(tokens, { maxTokens,
                     onTextChunk: chunk => { if (first == null && chunk.trim()) first = Math.round(performance.now() - start); },
                     seed, temperature: agentDev ? .52 : .7, topP: .8, topK: 20, repeatPenalty: { penalty: 1.1 },
