@@ -201,7 +201,8 @@ def main():
         window.show()
         try:
             panel, scene = window.model_panel, window.scene
-            window.tabs.setCurrentIndex(5)
+            window.tabs.setCurrentWidget(window.agent_tabs)
+            window.agent_tabs.setCurrentIndex(1)
             with patch.object(window, 'scene_client', side_effect=backend.client):
                 panel.picker.setCurrentIndex(panel.picker.findData('new:'))
                 panel.kind.setCurrentIndex(panel.kind.findData('gemini'))
@@ -267,7 +268,8 @@ def main():
                 profile.write_bytes(original)
                 assert wait_for(app, lambda: not window.settings.issue)
 
-                window.tabs.setCurrentIndex(6)
+                window.tabs.setCurrentIndex(4)
+                assert window.tabs.tabText(4) == 'SMD 장면'
                 path = Path(directory) / 'workshop.smd'
                 fixture = {**EXAMPLE, 'routing': {'microphone': True, 'speaker': True},
                            'model': {'provider': 'gemini', 'id': 'fixture-chat'}}

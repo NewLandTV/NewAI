@@ -61,3 +61,43 @@ test('two clients share weights, not turn histories or agent settings; speech is
         await rm(folder, { recursive: true });
     }
 });
+
+test('warm readiness bypasses a busy model; queued cancellation frees a slot immediately', { timeout: 3000 }, async () => {
+    const { core } = await import('../model/workbench-service.mjs');
+    const gate = Promise.withResolvers(), active = Promise.withResolvers();
+    const stages = [], calls = [];
+    let loads = 0;
+    const engine = core({ preset: 'fast', agents: [], discord_agent: 'ua', broadcast_agent: 'ua', ai_agent: 'ua' }, {
+        broadcastWait: 25,
+        load: async () => {
+            loads++;
+            return { close() {}, async answer(req) {
+                calls.push(req);
+                if (req.prompt === '긴 답') { active.resolve(); await gate.promise; }
+                return { text: '답변' };
+            } };
+        },
+    });
+    const long = engine.run('answer', { client: 'discord', prompt: '긴 답' });
+    try {
+        await active.promise;
+        assert.equal((await engine.run('ready', { client: 'broadcast' })).model, 'fast');
+        const expired = assert.rejects(engine.run('answer', { client: 'broadcast', prompt: '오래 대기한 질문',
+            onProgress: stage => stages.push(stage) }), { code: 'BUSY' });
+        const cancel = new AbortController();
+        const rejected = assert.rejects(engine.run('answer', { client: 'broadcast', prompt: '취소한 질문', signal: cancel.signal }),
+            { code: 'CANCELLED' });
+        const next = engine.run('answer', { client: 'preview', agent: 'ua', prompt: '대화·행동 질문' });
+        await assert.rejects(engine.run('answer', { client: 'ai-project', prompt: '자리 없음' }), { code: 'BUSY' });
+        cancel.abort();
+        await rejected;
+        const last = engine.run('answer', { client: 'ai-project', prompt: '새 요청' });
+        await expired;
+        assert.deepEqual(stages, ['queued']);
+        assert.equal(calls.length, 1);
+        gate.resolve();
+        await Promise.all([next, last, long]);
+        assert.deepEqual(calls.map(call => call.prompt), ['긴 답', '대화·행동 질문', '새 요청']);
+        assert.equal(loads, 1);
+    } finally { gate.resolve(); await long; await engine.close(); }
+});

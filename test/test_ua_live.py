@@ -2,6 +2,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import sys
+from threading import Event, Thread
 from time import time
 from types import SimpleNamespace
 import unittest
@@ -9,6 +10,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'integrations/ai-project'))
 from ua_live import Session
+from workbench_client import WorkbenchError
 
 
 class LiveSessionTests(unittest.TestCase):
@@ -43,7 +45,7 @@ class LiveSessionTests(unittest.TestCase):
 
     def test_blocked_auto_answer_is_not_an_action_or_obs_output(self):
         def emit(event, **data):
-            if event == 'status' and data.get('code') == 'no_draft':
+            if event == 'status' and data.get('code') == 'auto_blocked':
                 self.assertEqual(session.actions.snapshot()['seen'], 0)
                 session.stop()
 
@@ -56,6 +58,89 @@ class LiveSessionTests(unittest.TestCase):
         with patch('ua_director.permits', return_value=False):
             session.run(bridge, obs=obs, automatic=True)
         self.assertEqual(bridge.broadcast_candidate.call_count, 2)
+        obs.update_obs_text.assert_not_called()
+
+    def test_empty_host_answer_can_be_retried_then_approved_only_in_rehearsal(self):
+        events = []
+        bridge = Mock()
+        bridge.broadcast_candidate.side_effect = [WorkbenchError('EMPTY_ANSWER'), ['첫 방송에 오신 분들 반갑습니다.']]
+
+        def emit(event, **data):
+            events.append((event, data))
+            if data.get('code') == 'empty':
+                self.assertTrue(data['retry'])
+                session.command({'op': 'retry'})
+            elif event == 'draft':
+                session.command({'op': 'review', 'id': data['id'], 'approve': True})
+            elif data.get('code') == 'rehearsed':
+                session.stop()
+
+        session = Session(emit, rehearsal=True)
+        session.command({'op': 'talk', 'text': '첫 방송에서 인사해 주세요.'})
+        session.run(bridge)
+        self.assertEqual([call.args for call in bridge.broadcast_candidate.call_args_list], [('첫 방송에서 인사해 주세요.',)] * 2)
+        self.assertEqual([call.kwargs['retry'] for call in bridge.broadcast_candidate.call_args_list], [False, True])
+        self.assertIn(('preview', {'text': '첫 방송에 오신 분들 반갑습니다.'}), events)
+        bridge.read_aloud.assert_not_called()
+        self.assertEqual(session.actions.snapshot()['seen'], 0)
+        with self.assertRaisesRegex(ValueError, 'output device'):
+            session.run(bridge, obs=Mock())
+
+    def test_timeout_rejected_viewer_and_approved_host_history_stays_in_session(self):
+        requests = []
+
+        def answer(prompt, **fields):
+            requests.append((prompt, fields['source'], fields['history']))
+            if len(requests) == 1:
+                raise WorkbenchError('TIMEOUT')
+            return [f'안녕하세요! 예제 {len(requests)}입니다.']
+
+        bridge = Mock(broadcast_candidate=answer)
+
+        def emit(event, **data):
+            if data.get('code') == 'timed_out':
+                session.command({'op': 'retry'})
+            if event == 'draft':
+                session.command({'op': 'review', 'id': data['id'], 'approve': data['source'] == 'host'})
+            if data.get('code') == 'rehearsed':
+                if len(requests) == 2:
+                    session.command({'op': 'viewer', 'text': '!ua 가상 시청자 질문입니다.'})
+                else:
+                    session.stop()
+            if data.get('code') == 'not_shared':
+                session.command({'op': 'talk', 'text': '방금 인사에서 이어 주세요.'})
+
+        session = Session(emit, rehearsal=True)
+        session.command({'op': 'talk', 'text': '인사해 주세요.'})
+        session.run(bridge)
+        self.assertEqual([req[1:] for req in requests], [('host', []), ('host', []), ('viewer', []),
+                         ('host', [{'user': '인사해 주세요.', 'assistant': '안녕하세요! 예제 2입니다.'}])])
+        another = Session(Mock(), rehearsal=True)
+        self.assertFalse(another.history)
+
+    def test_cancelled_late_answer_cannot_open_a_draft(self):
+        emit, obs = Mock(), Mock()
+        session = Session(emit)
+        started = []
+        entered = Event()
+
+        def answer(_, **fields):
+            started.append(fields['cancel'])
+            entered.set()
+            fields['cancel'].wait(2)
+            session.stop()
+            return ['취소 뒤 도착한 답.']
+
+        session.command({'op': 'talk', 'text': '시험 질문'})
+        runner = Thread(target=session.run, args=(Mock(broadcast_candidate=answer),), kwargs={'obs': obs}, daemon=True)
+        runner.start()
+        # Wait for an active turn rather than relying on the generation duration.
+        self.assertTrue(entered.wait(2))
+        session.command({'op': 'cancel'})
+        runner.join(3)
+        self.assertFalse(runner.is_alive())
+        self.assertTrue(started[0].is_set())
+        self.assertNotIn('draft', [call.args[0] for call in emit.call_args_list])
         obs.update_obs_text.assert_not_called()
 
     def test_chat_replays_and_user_identifiers_never_reach_public_queue_state(self):

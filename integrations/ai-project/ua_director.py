@@ -43,6 +43,7 @@ class Turn:
     synthetic: bool = False
     cancel: Event = field(default_factory=Event)
     reference: str = field(default_factory=lambda: uuid4().hex)
+    retry: bool = False
 
 
 class Schedule:
@@ -55,24 +56,25 @@ class Schedule:
         self.idle_count = self.topic_index = 0
         self.recent_input, self.recent_output = deque(maxlen=8), deque(maxlen=8)
 
-    def offer(self, source, text='', *, synthetic=False):
+    def offer(self, source, text='', *, synthetic=False, retry=False):
         text = clean(text)[:300]
         with self.wake:
             if self.stopped or source not in ('viewer', 'host', 'mic') or (source != 'mic' and not signature(text)):
                 return
             if source == 'viewer':
                 key = signature(text)
-                if key in self.recent_input or (self.viewer and key == signature(self.viewer.text)):
+                if (not synthetic and key in self.recent_input) or (self.viewer and key == signature(self.viewer.text)):
                     return
-                self.viewer = Turn(source, text, synthetic)
+                self.viewer = Turn(source, text, synthetic, retry=retry)
             else:
                 if source == 'mic' and self.active and self.active.source == 'mic':
                     return
-                self.host = Turn(source, text, synthetic)
+                self.host = Turn(source, text, synthetic, retry=retry)
             self.next_idle, self.idle_count = self.clock() + self.idle_seconds, 0
             if self.active and self.active.source == 'idle':
                 self.active.cancel.set()
             self.wake.notify_all()
+            return self.viewer if source == 'viewer' else self.host
 
     def pick(self):
         with self.wake:
@@ -129,6 +131,17 @@ class Schedule:
             self.host = self.viewer = None
             if self.active:
                 self.active.cancel.set()
+            self.wake.notify_all()
+
+    def cancel_current(self):
+        with self.wake:
+            self.host = None
+            if self.viewer and self.viewer.synthetic:
+                self.viewer = None
+            if self.active:
+                self.active.cancel.set()
+            if self.review and self.decision is None:
+                self.decision = 'cancel'
             self.wake.notify_all()
 
 
@@ -245,7 +258,7 @@ def watch_chat(state, chat, parse, session_start):
         state.stop()
 
 
-def candidate(bridge, turn, *, automatic, voice, notice):
+def candidate(bridge, turn, *, automatic, voice, notice, history=None, progress=None, no_visible=None):
     for retry in range(2 if automatic else 1):
         if turn.cancel.is_set():
             raise InterruptedError()
@@ -253,9 +266,18 @@ def candidate(bridge, turn, *, automatic, voice, notice):
         prompt = ('운영자가 미리 고른 방송 주제: ' + turn.text +
                   '\n이 주제로 시청자가 자유롭게 상상해 답할 질문 하나만 말하세요. 다른 문장은 쓰지 말고 끝에 ?를 붙이세요.'
                   if source == 'idle' else turn.text)
-        text = clean(''.join(bridge.broadcast_candidate(prompt, retry=bool(retry), source=source, cancel=turn.cancel)))
+        fields = {} if history is None and progress is None else {'history': history, 'progress': progress}
+        try:
+            text = clean(''.join(bridge.broadcast_candidate(prompt, retry=turn.retry or bool(retry), source=source,
+                                                             cancel=turn.cancel, **fields)))
+        except RuntimeError as error:
+            if no_visible is None or getattr(error, 'code', None) != 'EMPTY_ANSWER':
+                raise
+            text = ''
         if turn.cancel.is_set():
             raise InterruptedError()
+        if not signature(text) and no_visible:
+            no_visible()
         try:
             allowed = grounded(text, source) and (not automatic or permits(text, voice=voice) is True)
         except Exception:

@@ -10,10 +10,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'integrations/ai-project'))
 
 from PySide6.QtGui import QFontDatabase
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from ua_config import ConfigFile
-from ua_studio import DISCORD_STATUS, create_panel
+from ua_studio import DISCORD_STATUS, LIVE_NOTES, create_panel
 
 
 def wait_for(app, check, timeout=8):
@@ -75,7 +75,7 @@ for line in sys.stdin:
     window.broadcast_send.click()
     assert wait_for(app, lambda: window.broadcast_draft.text() == '진행자 시험 질문')
     window.broadcast_approve.click()
-    assert wait_for(app, lambda: '리허설에서만' in window.broadcast_status.text())
+    assert wait_for(app, lambda: window.broadcast_status.text() == LIVE_NOTES['rehearsed'])
     start_fixture(window, window.discord_lane, discord)
     assert wait_for(app, lambda: window.discord_audio_state.text() == DISCORD_STATUS['voice_files'])
     window.broadcast_stop.click()
@@ -135,10 +135,12 @@ def main():
     with TemporaryDirectory() as profile:
         profile = Path(profile)
         window = create_panel(settings=ConfigFile(profile / 'workbench.json', None), ticket=profile / 'session')
-        window.resize(660, 760)
+        window.resize(860, 820)
         window.show()
         assert window.tabs.tabText(0) == '실행 준비'
-        assert window.tabs.count() == 8 and not window.windowIcon().pixmap(64, 64).isNull()
+        assert window.tabs.count() == 6 and not window.windowIcon().pixmap(64, 64).isNull()
+        assert [window.broadcast_tabs.tabText(i) for i in range(2)] == ['출력·진행석', 'Ai-project']
+        assert [window.agent_tabs.tabText(i) for i in range(2)] == ['프로필', '모델 연결']
         assert not window.actions.detect.isChecked() and not window.actions.execute.isChecked()
         app.processEvents()
         if path := os.environ.get('NEWAI_SMOKE_SCREEN'):
@@ -146,7 +148,16 @@ def main():
             window.resize(530, 660)
             app.processEvents()
             assert window.grab().save(path + '-compact.png')
-        window.tabs.setCurrentIndex(7)
+        window.tabs.setCurrentIndex(5)
+        with patch.object(window, 'send_action') as send:
+            next(button for button in window.findChildren(QPushButton) if button.text() == '!spin').click()
+            assert '승인 대기' in window.actions.demo_state.text()
+            window.actions.demo_approve.click()
+            assert '모의 실행 완료' in window.actions.demo_state.text() and '실제 신호 없음' in window.actions.demo_state.text()
+            next(button for button in window.findChildren(QPushButton) if button.text() == '!rainbow').click()
+            window.actions.demo_skip.click()
+            assert '미실행' in window.actions.demo_state.text()
+            send.assert_not_called()
         window.actions.detect.click()
         window.actions.text.setText('유아, 고개를 좌우로 흔들어 줘')
         window.actions.test_text()
@@ -192,7 +203,8 @@ def main():
                     assert window.grab().save(path + '-voice-timeout.png')
 
             with patch.object(window, 'checked_python', return_value=sys.executable), \
-                    patch.object(window, 'shared_env', side_effect=lambda _, env: env):
+                    patch.object(window, 'shared_env', side_effect=lambda _, env: env), \
+                    patch.object(window, 'start_service'):
                 try:
                     window.launch_relay(automatic=True)
                     raise AssertionError('automatic without destinations/video')
@@ -200,6 +212,12 @@ def main():
                     assert 'YouTube 영상 ID' in str(error)
                 window.entries['obs'].setChecked(True)
                 window.entries['video'].setText('abcdefghijk')
+                window.service_config = 'fixture'
+                with patch.object(window.broadcast_lane, 'start') as start:
+                    window.launch_relay(rehearsal=True)
+                    args, env, _ = start.call_args.args
+                    assert '--rehearsal' in args and '--video-id' not in args and '--obs' not in args
+                    assert 'NEWAI_OBS_PASSWORD' not in env
                 with patch.object(window.broadcast_lane, 'start') as start:
                     window.launch_relay()
                     assert '--auto' not in start.call_args.args[0] and start.call_args.kwargs['stream']
@@ -212,6 +230,7 @@ def main():
                     window.launch_relay(automatic=True)
                     assert '--auto' in start.call_args.args[0] and start.call_args.kwargs['stream']
                 assert 'automatic' not in window.values()
+                window.service_config = None
             check_lanes(app, window, profile)
             check_link(app, window, profile)
             print('Workbench: explicit approval, independent lanes, job cleanup, and real loopback dialogue passed.')

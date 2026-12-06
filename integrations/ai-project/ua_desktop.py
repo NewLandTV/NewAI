@@ -33,7 +33,7 @@ def main():
         window = create_panel()
         external_tools_environment()
         app.setWindowIcon(window.windowIcon())
-        window.resize(730, 800)
+        window.resize(860, 820)
         window.show()
         if smoke and '--smoke-tools' in sys.argv:
             available_python()

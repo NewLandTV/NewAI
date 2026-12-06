@@ -1,8 +1,8 @@
 # 선택 퀘스트 · Ai-project와 파일 복사 없이 연결하기
 
-[Ai-project 홈](Home.md) · [NewAI 홈](../NewAI/Home.md) · [v1.7.0-dev 처음 열기](../../install-v1.7-dev.md)
+[Ai-project 홈](Home.md) · [NewAI 홈](../NewAI/Home.md) · [v1.7.1-dev 처음 열기와 선택형 CLI](../../install-v1.7.1-dev.md)
 
-이 연결은 v1.7.0-dev에서 새로 열어요. Ai-project나 DLL을 설치·수정하지 않아요. 이미 선택 모듈 경로를 쓰는 사람은 그대로 둘 수 있어요. [v1.6.0 모듈 사용 안내](https://github.com/NewLandTV/NewAI/blob/v1.6.0/docs/wiki/Ai-project/NewAI-Integration.md)는 별도로 남아 있어요.
+이 파일 없는 연결은 v1.7.0-dev부터 유지돼요. v1.7.1-dev에서는 **방송 설정 → Ai-project**로 열어요. 이 연결은 Ai-project나 DLL을 설치·수정하지 않아요. 별도로 선택하는 `/run newai_broadcast` CLI는 [진행석 안내](../../install-v1.7.1-dev.md#3-선택-ai-project-cli에서-진행하기)를 참고하세요. [v1.6.0 모듈 안내](https://github.com/NewLandTV/NewAI/blob/v1.6.0/docs/wiki/Ai-project/NewAI-Integration.md)는 별도로 남아 있어요.
 
 ## 1. 작업대에서 먼저 시험하기
 
