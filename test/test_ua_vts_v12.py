@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / 'integrations/ai-project'))
 from ua_vts import API, Motion, PlaybackEnvelope, VTS, VTSIssue, pose
 
 
-def wire(**overrides):
+def wire(*, on_request=None, **overrides):
     socket = Mock()
     requests = []
     responses = {
@@ -31,6 +31,8 @@ def wire(**overrides):
         item = json.loads(payload)
         kind = item['messageType'].removesuffix('Request')
         requests.append((kind, item['data']))
+        if on_request is not None:
+            on_request(kind, item['data'])
         if kind == 'APIState':
             inbox.append(json.dumps({**API, 'requestID': 'not-this-request', 'messageType': 'Event', 'data': {}}))
         response = responses[kind]
@@ -162,17 +164,34 @@ class MotionTests(unittest.TestCase):
         second.close.assert_called_once()
 
     def test_speech_moves_mouth_then_closes_and_leaves_idle_active(self):
-        sock, messages = wire()
         ready = Event()
+        opened, closed, idle_after_close = Event(), Event(), Event()
+
+        def observe(kind, data):
+            if kind != 'InjectParameterData':
+                return
+            if data['mode'] == 'add' and closed.is_set():
+                idle_after_close.set()
+            elif data['mode'] == 'set':
+                mouth = next((p['value'] for p in data['parameterValues'] if p['id'] == 'MouthOpen'), None)
+                if mouth is not None and mouth > 0:
+                    opened.set()
+                elif mouth == 0 and opened.is_set():
+                    closed.set()
+
+        sock, messages = wire(on_request=observe)
         with websocket(sock), Motion(notice=lambda code, _: ready.set() if code == 'vts_motion' else None) as motion:
             self.assertTrue(ready.wait(timeout=2))
             with motion.speech() as track:
-                track.queue(self.frame * 4)
-                sleep(.16)
-            sleep(.20)
-            writes = [data for kind, data in messages if kind == 'InjectParameterData']
-            mouths = [data['parameterValues'][0]['value'] for data in writes if data['mode'] == 'set']
-            self.assertTrue(any(value > 0 for value in mouths))
-            self.assertEqual(mouths[-1], 0.)
-            self.assertEqual(writes[-1]['mode'], 'add')
-            self.assertNotIn('MouthOpen', [param['id'] for param in writes[-1]['parameterValues']])
+                track.queue(self.frame * 20)  # One second; discard the rest once the mouth opens.
+                self.assertTrue(opened.wait(timeout=2), 'speech did not open the mouth')
+            self.assertTrue(closed.wait(timeout=2), 'the mouth did not close after speech')
+            self.assertTrue(idle_after_close.wait(timeout=2), 'no idle pose was sent after the mouth closed')
+        writes = [data for kind, data in messages if kind == 'InjectParameterData']
+        mouths = [p['value'] for data in writes if data['mode'] == 'set'
+                  for p in data['parameterValues'] if p['id'] == 'MouthOpen']
+        self.assertEqual(mouths[-1], 0.)
+        self.assertEqual(writes[-1]['mode'], 'add')
+        for data in writes:
+            if data['mode'] == 'add':
+                self.assertNotIn('MouthOpen', [param['id'] for param in data['parameterValues']])
