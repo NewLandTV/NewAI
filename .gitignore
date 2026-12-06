@@ -7,3 +7,4 @@ native/build/
 __pycache__/
 dataset/
 checkpoints/
+.vscode/
