@@ -6,6 +6,12 @@ NewAI는 내 컴퓨터의 모델로 답하는 디스코드 봇이자, 유아에�
 
 **기본값은 [일상 대화 검색 모델](docs/daily-model.md) 그대로예요.** 새로운 문맥 생성과 음성은 아래처럼 직접 켤 수 있어요. [출처·평가·학습 재현 보고서](docs/context-voice.md)에는 두 모델의 실제 응답과 실패 사례를 함께 실었어요.
 
+## v1.7.0-dev · 행동 요청과 데스크톱 앱 검토판
+
+**대화·행동**에서 `!spin`, `!rainbow`, “유아, 고개를 좌우로 흔들어 줘”를 감지하고 승인한 동작만 VTube Studio로 보내요. Discord와 방송을 동시에 열고 각각 멈출 수 있어요. **Ai-project** 탭은 상대 폴더에 파일을 넣지 않고 같은 PC에서 시험 연결을 열어요.
+
+[Windows·macOS 첫 실행과 방송 리허설](docs/install-v1.7-dev.md) · [Ai-project 연결 규격과 검증 범위](docs/wiki/Ai-project/NewAI-Integration.md). 패키지는 PR의 자동 검사 산출물이며, 정식 출시는 아니에요.
+
 ## v1.6.0 · 모델 연결과 비공개 SMD 장면
 
 `NewAI.cmd`의 **모델 연결**에서 OpenAI API, Gemini API, Ollama, 같은 PC의 OpenAI 호환 모델을 등록하고 목록과 답변을 각각 시험할 수 있어요. **SMD 장면**에서는 ‘유아의 공방’ 같은 가상 상황과 입출력 구성을 묶어 저장하고, 질문이 답이 되는 과정을 화면에서 따라갈 수 있어요. 대화나 녹음은 장면 파일에 남기지 않아요.

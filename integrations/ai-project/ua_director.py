@@ -11,6 +11,7 @@ import sys
 from threading import Condition, Event, Thread
 from time import monotonic, time
 import unicodedata
+from uuid import uuid4
 
 from newai_ua_bridge import worker_environment
 from ua_moderation import permits
@@ -41,6 +42,7 @@ class Turn:
     text: str
     synthetic: bool = False
     cancel: Event = field(default_factory=Event)
+    reference: str = field(default_factory=lambda: uuid4().hex)
 
 
 class Schedule:
@@ -94,9 +96,10 @@ class Schedule:
             self.review, self.decision = True, None
             return True
 
-    def choose(self, action):
+    def choose(self, action, reference=None):
         with self.wake:
-            if self.review and self.decision is None and not self.active.cancel.is_set():
+            if (self.review and self.decision is None and not self.active.cancel.is_set() and
+                    (reference is None or reference == self.active.reference)):
                 self.decision = action
                 if action == 'reject':
                     self.active.cancel.set()
