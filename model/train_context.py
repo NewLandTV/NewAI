@@ -10,6 +10,7 @@ from context_model import SYSTEM, clean, show
 from evaluate_context import cases
 from fetch_runtime import ROOT
 from prepare_daily import PRIVATE_OR_LINK, key
+from train_core import load_lora, make_trainer
 
 
 SIZES = {'smoke': (2, 128, 384, 4, 2), '124m': (12, 768, 3584, 12, 4), '350m': (24, 1024, 3584, 16, 8)}
@@ -120,7 +121,7 @@ def make_scratch(arguments, rows):
 
 def train(args):
     import torch
-    from transformers import AutoModelForCausalLM, AutoTokenizer, Trainer, TrainingArguments, set_seed
+    from transformers import AutoModelForCausalLM, AutoTokenizer, set_seed
 
     if args.out.exists() and not args.resume:
         raise ValueError('출력 폴더가 이미 있어요. 같은 런에서 --resume 하거나 새 폴더를 지정하세요.')
@@ -141,13 +142,8 @@ def train(args):
         raise ValueError('이어 학습할 폴더, 데이터 또는 설정이 이전 런과 달라요.')
     spec_file.write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding='utf-8')
     if args.mode == 'lora':
-        from peft import LoraConfig, get_peft_model
-
         tokenizer = AutoTokenizer.from_pretrained(args.base, local_files_only=True)
-        base = AutoModelForCausalLM.from_pretrained(args.base, local_files_only=True,
-            use_safetensors=True, dtype=torch.bfloat16 if args.dtype == 'bf16' else torch.float32)
-        model = get_peft_model(base, LoraConfig(task_type='CAUSAL_LM', r=8, lora_alpha=16, lora_dropout=.05,
-                                               target_modules=['q_proj', 'v_proj']))
+        model = load_lora(args.base, torch.bfloat16 if args.dtype == 'bf16' else torch.float32)
     else:
         # Restore the exact tokenizer/architecture on resume; BPE fitting can tie-break differently.
         if initial := args.resume or args.init:
@@ -172,23 +168,7 @@ def train(args):
     if not all(data.values()):
         raise ValueError('학습·검증·평가 각각에 길이 제한을 통과한 대화가 있어야 해요.')
 
-    def collate(batch):
-        longest = max(len(sample['input_ids']) for sample in batch)
-        def pad(sample, name, value):
-            return sample[name] + [value] * (longest - len(sample[name]))
-        return dict(input_ids=torch.tensor([pad(x, 'input_ids', tokenizer.pad_token_id) for x in batch]),
-                    attention_mask=torch.tensor([[1] * len(x['input_ids']) + [0] * (longest - len(x['input_ids'])) for x in batch]),
-                    labels=torch.tensor([pad(x, 'labels', -100) for x in batch]))
-
-    training = TrainingArguments(output_dir=str(args.out), num_train_epochs=args.epochs,
-        per_device_train_batch_size=args.batch, per_device_eval_batch_size=1,
-        gradient_accumulation_steps=args.accumulate, learning_rate=args.learning_rate,
-        eval_strategy='epoch', save_strategy='epoch', save_total_limit=2, logging_steps=4,
-        load_best_model_at_end=True, metric_for_best_model='eval_loss', greater_is_better=False,
-        gradient_checkpointing=args.mode == 'lora', gradient_checkpointing_kwargs={'use_reentrant': False},
-        report_to=[], use_cpu=args.cpu, disable_tqdm=True, seed=42)
-    trainer = Trainer(model=model, args=training, train_dataset=data['train'], eval_dataset=data['validation'],
-                      processing_class=tokenizer, data_collator=collate)
+    trainer = make_trainer(args, model, tokenizer, data['train'], data['validation'])
     count = dict(total=sum(p.numel() for p in model.parameters()), trainable=sum(p.numel() for p in model.parameters() if p.requires_grad))
     stage = 'pretrain' if args.pretrain else 'assistant_sft'
     show(dict(mode=args.mode, stage=stage, parameters=count, examples={name: len(rows) for name, rows in data.items()}))
