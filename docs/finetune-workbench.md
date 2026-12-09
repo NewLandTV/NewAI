@@ -1,11 +1,14 @@
 # NewAI 파인튜닝 작업대
 
-사용 허락을 받은 **내 컴퓨터의 MP4** 또는 내가 쓴 문답으로 데이터셋을 만들고, 이미 내려받은 Qwen에 LoRA(작은 추가 가중치)를 학습하는 별도 도구예요. [첫 테스트 방송과 데이터 기획](research/ua-n2-queen/README.md)의 **대화 자료 검수와 LoRA 실험**을 구현했어요. 실시간 채팅 수집, 음성 전사, 감정·행동 모델의 학습, UA-N2-Queen 자체 구조의 학습은 하지 않아요.
+사용 허락을 받은 **내 컴퓨터의 MP4** 또는 내가 쓴 문답으로 데이터셋을 만들고, 내 컴퓨터에 설치한 원본 모델에 LoRA(작은 추가 가중치)를 학습하는 별도 도구예요. [첫 테스트 방송과 데이터 기획](research/ua-n2-queen/README.md)의 **대화 자료 검수와 LoRA 실험**을 구현했어요. 실시간 채팅 수집, 음성 전사, 감정·행동 모델의 학습, UA-N2-Queen 자체 구조의 학습은 하지 않아요.
 
-## 처음 열기
+## develop에서 실행하기
 
-- **Windows:** NewAI 저장소의 `develop` 소스 ZIP을 모두 풀고 Python 3.11 64비트와 Python Launcher를 설치한 뒤 **`NewAI-Finetune.cmd`**를 열어요. 처음에는 화면 도구만 따로 설치해요. 기존 `NewAI.cmd`와 이미 설치한 방송 작업대는 변경하지 않아요.
-- **macOS·Linux:** Python 3.11을 설치하고 저장소의 최상위 폴더에서 아래처럼 열어요. Windows에서도 이미 만들어진 별도 환경의 Python으로 같은 모듈을 실행할 수 있어요.
+1. [develop 소스 ZIP](https://github.com/NewLandTV/NewAI/archive/refs/heads/develop.zip)을 받아 **새 폴더**에 전부 풀어요. 이전 출시 ZIP에는 이 수정이 들어 있지 않아요. 이미 Git으로 받았다면 로컬 수정 사항을 확인한 뒤 `git switch develop`, `git pull --ff-only origin develop`으로 최신 소스를 받아요.
+2. **Windows:** Python 3.11 64비트와 Python Launcher를 설치하고 **`NewAI-Finetune.cmd`**를 실행해요. PowerShell에서 `py -3.11 --version`으로 설치를 확인할 수 있어요. 첫 실행은 화면 도구만 설치하므로 이때 인터넷이 필요해요.
+3. 이전 작업에서 만든 `.newai-finetune.json`은 **작업 열기**로, 이미 내보낸 검수본은 **로컬 학습**에서 그대로 선택해요. 소스를 교체하려고 기존 영상·검수본·결과나 방송 작업대의 `NewAI.cmd`를 지울 필요는 없어요.
+
+**macOS·Linux:** Python 3.11을 설치하고, 압축을 푼 NewAI의 최상위 폴더에서 열어요.
 
 ```sh
 python3.11 -m venv .venv-finetune
@@ -13,7 +16,16 @@ python3.11 -m venv .venv-finetune
 .venv-finetune/bin/python -m model.finetune
 ```
 
-**영상 읽기 준비:** [FFmpeg](https://ffmpeg.org/download.html)의 `ffmpeg`·`ffprobe`를 실행 경로에 추가해 주세요. 화면 글자 읽기에는 [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html)와 `kor`, `eng` 언어 파일도 필요해요. Windows에서는 터미널에서 `ffmpeg -version`, `ffprobe -version`, `tesseract --list-langs`로 설치를 확인하고 창을 다시 열어요. macOS Homebrew의 경우 `ffmpeg`, `tesseract`, `tesseract-lang`, Ubuntu의 경우 `ffmpeg`, `tesseract-ocr`, `tesseract-ocr-kor`, `tesseract-ocr-eng`를 설치할 수 있어요. **직접 문답 입력에는 이 도구를 설치하지 않아도 돼요.**
+### 할 일에 맞춰 준비하기
+
+| 하고 싶은 일 | 더 필요한 것 |
+| --- | --- |
+| 문답 직접 입력·검수 | 화면만 열리면 돼요. 영상 도구나 학습 모델이 없어도 돼요. |
+| MP4 열기·트랙 자막 추출 | 같은 [FFmpeg](https://ffmpeg.org/download.html) 배포본의 `ffmpeg`, `ffprobe`를 실행 경로에 추가해요. `ffmpeg -version`과 `ffprobe -version`으로 확인해요. |
+| 화면 자막·채팅창의 글자 추출 | 위 도구와 [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html)가 필요해요. `tesseract --list-langs`에서 사용할 `kor`, `eng`를 확인해요. |
+| 로컬 학습 | 화면 도구와 별개로 [기반 모델](#3-학습용-기반-모델-고르기)과 [학습 도구](#4-학습과-남길-기록)를 준비해요. |
+
+영상 도구를 새로 설치하거나 실행 경로를 바꿨다면 작업대를 닫았다가 다시 열어요. macOS Homebrew에서는 `ffmpeg`, `tesseract`, `tesseract-lang`, Ubuntu에서는 `ffmpeg`, `tesseract-ocr`, `tesseract-ocr-kor`, `tesseract-ocr-eng`를 설치할 수 있어요.
 
 ## 1. MP4에서 후보 읽기
 
@@ -21,6 +33,17 @@ python3.11 -m venv .venv-finetune
 2. **트랙 자막 추출**은 선택형 글자 자막만 읽어요. 이미지로 저장된 자막 트랙은 지원하지 않아요. 영상에 구워진 글자는 **자막바**나 **채팅창**을 고른 뒤 영상 위를 각각 드래그해 지정해요. 키보드로는 **영역 지정**에서 백분율을 입력할 수 있어요. **이 시각 보기**로 글자가 있는 장면을 찾아 **화면 글자 추출**을 눌러요.
 3. 화면 글자는 고정 영역을 선택한 간격(기본 1초)으로 샘플링해요. 한 번에 최대 120장을 읽고, 같은 자막과 채팅이 이어지는 표본은 합쳐요. 빨리 지나가는 글자는 놓칠 수 있고 정확한 송신 시각을 뜻하지 않아요. 움직이는 채팅창은 구간을 나눠 읽고, 후보의 시각·글자·화자를 원래 영상과 대조해요.
 4. 후보 하나를 선택해 **질문으로 가져오기**를 누르거나, **문답 검수**에서 바로 적어요. 후보 원문 전체를 일괄 저장하거나 답변을 자동 생성하지 않아요.
+
+### MP4가 열리지 않을 때
+
+| 화면 안내 | 확인할 것 |
+| --- | --- |
+| `ffprobe`나 `ffmpeg`를 찾을 수 없어요 | 새 터미널에서 두 프로그램의 버전이 모두 나오는지 확인해요. 설치 경로를 바꾼 뒤에는 작업대도 다시 열어요. |
+| MP4 읽기 옵션을 지원하지 않아요 | 두 프로그램을 같은 최신 배포본으로 맞춰요. Windows에서 여러 설치본이 섞였는지는 `where.exe ffprobe`, `where.exe ffmpeg`로 확인할 수 있어요. |
+| 위치를 읽지 못했거나 접근할 수 없어요 | 파일 내려받기나 동기화를 마치고, 읽을 수 있는 내 컴퓨터의 짧은 경로에 복사해 다시 열어요. |
+| MP4 재생 정보가 없거나 형식을 읽을 수 없어요 | 로컬 재생이 되는지 먼저 확인해요. 필요하면 원본 앱에서 다시 MP4로 내보내요. 확장자만 `.mp4`로 바꾸는 건 변환이 아니에요. |
+
+새 작업대에서도 계속 막히면 **화면에 나온 새 오류 문구와 `ffprobe -version`의 첫 줄**을 알려 주세요. 실제 영상이나 개인 경로는 보내지 않아도 돼요.
 
 ## 2. 검수한 문답만 남기기
 
@@ -30,15 +53,69 @@ python3.11 -m venv .venv-finetune
 - **작업 저장**은 검수한 문답과 출처 구분만 내 컴퓨터에 저장해요. 원본 경로, 영상·음성·프레임, 미검수 원문, 출처 묶음 이름과 시각은 파일에 넣지 않아요. 문답이 바뀌거나 자료 사용 허락이 철회되면 목록에서 수정·삭제하고 작업을 저장한 뒤, 이전에 내보낸 파일과 학습 결과도 따로 관리해요. 학습된 어댑터에서 해당 문답만 지워진다는 뜻은 아니에요.
 - **검수 데이터셋 내보내기**는 새 폴더에 `train.jsonl`(학습), `dev.jsonl`(검증), `holdout.jsonl`(보류 평가)을 만들어요. 채팅형 문답은 여러 차례를 보존해요. 선택형 `n1_train.jsonl`은 학습 분할의 1쌍짜리 문답만 `user`/`assistant`로 옮긴 대체 형식이므로 두 형식을 합쳐 학습하지 마세요. 검수했더라도 결과를 공개하거나 저장소에 올릴 때에는 별도 허락이 필요해요.
 
-## 3. 학습은 직접 시작하기
+## 3. 학습용 기반 모델 고르기
 
-1. 화면 도구와 별개로 학습 패키지를 설치해요. Windows PowerShell에서는 `& .\.venv-finetune\Scripts\python.exe -m pip install -r model/requirements-context.txt`를, macOS·Linux에서는 `.venv-finetune/bin/python -m pip install -r model/requirements-context.txt`를 실행해요. CUDA로 학습하려면 내 GPU·드라이버에 맞는 PyTorch를 먼저 준비해 주세요. 패키지와 기반 모델을 받을 때만 인터넷이 필요해요.
-2. **로컬 학습**에서 검수본 폴더, 기반 Qwen 폴더, 새 결과 폴더를 선택해요. 기반은 `config.json`, 토크나이저, `.safetensors`가 있는 양자화 전 Qwen2·Qwen2.5·Qwen3 텍스트 모델이에요. 작은 모델부터 권장해요. 기존 방송용 GGUF는 그대로 학습할 수 없고, 필요한 가중치를 작업대가 내려받지는 않아요.
-3. 서로 다른 출처의 **학습과 검증 문답을 각각 최소 한 묶음** 준비해요. 이 숫자는 실행 확인을 위한 하한일 뿐 품질 기준이 아니에요. 캐릭터 지침을 적거나 **유아 예시 넣기**를 선택할 수 있어요. **로컬 학습 시작 → 이 PC에서 시작**을 누르면 현재 선택한 내보내기 파일만 사용해요. 수정했다면 다시 내보내야 해요.
-4. 답변과 답의 종료 표식에만 손실을 적용해요. 질문, 지침, 이전 문답, 내부 생각 표식은 학습 대상이 아니에요. 문답이 선택한 문맥 길이를 넘으면 자동으로 자르지 않고 중지해요. 검증 손실이 가장 낮은 `best/`와 `completed.json`을 만들어요. 보류는 이번 학습이나 검증 점수에 쓰지 않아요. 중지하거나 실패한 뒤에는 새 폴더를 사용해 주세요.
+**로컬 학습 → 기반 모델** 목록에서 모델을 고르고 **원본 설치 → 모델 받기**를 눌러요. 공개된 고정 버전의 가중치와 토크나이저만 받아 파일을 검증한 뒤 자동으로 골라 줘요. 이미 설치했다면 **설치본 선택**으로 다시 쓸 수 있어요. 이때 문답과 영상은 보내지 않으며, 다운로드 뒤 학습에는 인터넷·Ollama·외부 AI 서비스가 필요 없어요.
 
-완료된 `best/adapter_model.safetensors`는 원본 모델과 함께 쓰는 추가 가중치예요. `run-spec.json`에 기록한 기반·토크나이저 해시, 캐릭터 지침, non-thinking 설정과 같은 조건으로 먼저 비송출에서 비교해 주세요. 학습은 기존 모델이나 방송 설정을 자동 변경하지 않아요. 원본 영상과 자료, 결과 폴더는 비공개로 보관해 주세요.
+| 모델 | 내려받는 크기 | 용도 |
+| --- | ---: | --- |
+| [Qwen3 0.6B](https://huggingface.co/Qwen/Qwen3-0.6B/tree/c1899de289a04d12100db370d81485cdf75e47ca) (Apache-2.0) | 약 1.52GB | 한국어 대화 자료로 처음 시험할 때 |
+| [GPT-2 124M](https://huggingface.co/openai-community/gpt2/tree/607a30d783dfa663caf39e06633721c8d4cfcd7e) (MIT) | 약 0.55GB | 영어 위주의 작은 비교 모델. 한국어 대화 기본값은 아니에요. |
+
+크기는 다운로드 기준이에요. 학습할 때 필요한 메모리와 결과 저장 공간은 별개예요. 설치 위치는 Windows의 사용자 로컬 앱 데이터 또는 macOS·Linux의 사용자 캐시 아래 `NewAI/finetune-models`예요. 선택 표시 위에 마우스를 올리면 실제 위치를 볼 수 있어요.
+
+이미 받은 모델은 **내 폴더 선택**을 눌러요. Qwen2·Qwen2.5·Qwen3 텍스트 모델 또는 GPT-2의 원본 `config.json`, 토크나이저 파일, `model.safetensors`가 필요해요. 분할된 모델은 `model.safetensors.index.json`과 모든 `.safetensors` 조각도 같은 폴더에 둬요.
+
+**GGUF가 있다면:** 갖고 있는 방송용 GGUF는 그대로 두세요. 작업대에서 그 파일을 원본으로 복원하거나 변환하지 않아요. 같은 모델과 버전으로 비교하려면 제작자가 올린 **원본** 모델의 파일을 내려받아 따로 선택해요. 구하기 어렵다면 목록의 Qwen3로 새 비교를 시작할 수 있어요. 이 작업대는 학습한 어댑터를 방송용 GGUF에 자동 적용하거나 병합하지 않아요.
+
+[EXAONE 3.5](https://huggingface.co/LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct/tree/ccce25bd39c141fe053e0bc75818a8f5fe962802)는 이 프로그램이 실행하지 않는 별도 모델 코드가 필요해 이번 목록에 넣지 않았어요. Gemini도 지원 모델이 아니에요. Google의 [Gemma](https://ai.google.dev/gemma/docs)는 Gemini와 이름이 다른 공개 가중치 계열이며, 이 작업대에서는 아직 검증하지 않았어요.
+
+## 4. 학습과 남길 기록
+
+1. 작업대를 한 번 열어 화면 도구를 준비한 뒤, **같은 NewAI 폴더**의 터미널에서 아래 명령으로 학습 도구를 설치해요. `pip`만 따로 실행하면 다른 Python에 설치될 수 있어요.
+
+   Windows PowerShell:
+
+   ```powershell
+   & .\.venv-finetune\Scripts\python.exe -m pip install -r model/requirements-context.txt
+   ```
+
+   macOS·Linux:
+
+   ```sh
+   .venv-finetune/bin/python -m pip install -r model/requirements-context.txt
+   ```
+
+   처음에는 **CPU**로 작은 검수본을 시험할 수 있어요. **CUDA**를 고르려면 GPU·드라이버에 맞는 PyTorch가 필요해요. CUDA를 사용할 수 없으면 CPU로 자동 전환하지 않아요. 도구와 기반 모델을 받은 뒤에는 인터넷 없이 학습해요.
+2. **로컬 학습**에서 검수본, 기반 모델, 새 결과 폴더를 선택해요. 서로 다른 출처의 **학습과 검증 문답을 각각 최소 한 묶음** 준비해요. 실행 확인을 위한 하한일 뿐 품질 기준은 아니에요. 검수 문답을 고쳤다면 다시 내보내요.
+3. **남길 기록**에서 원하는 항목을 켜요. 두 항목 모두 처음에는 꺼져 있어요.
+   - **중간 체크포인트 저장:** 25 학습 단계마다와 반복을 마칠 때 이어 할 수 있는 상태를 써요. 온전히 저장된 체크포인트를 최대 세 개 남기고, 검증 성적이 가장 좋았던 체크포인트는 보존해요. 마지막 저장 도중 끊기면 그 전에 완료한 상태를 찾아요. 첫 저장 전에 멈췄거나 이 옵션을 끄면 중지한 학습을 이어 할 수 없어요.
+   - **검증·보류 평가 요약 저장:** 반복별 검증 손실을 짧게 남겨요. 보류 문답은 **검증으로 어댑터를 고른 후에만** 한 번 채점해요. 보류가 없거나 문맥 한도에 맞지 않으면 해당 손실 없이 이유만 기록해요. `evaluation-summary.json`에 숫자와 상태를 기록하고 문답 원문이나 생성 답변은 넣지 않아요.
+4. 캐릭터 지침을 적거나 **유아 예시 넣기**를 골라요. **로컬 학습 시작 → 이 PC에서 시작**을 누르면 선택한 검수본의 답과 종료 표식만 학습해요. 질문, 지침, 이전 문답은 학습 대상이 아니에요. 문맥 길이를 초과한 학습·검증 문답을 자동으로 자르지 않아요. 검증 손실이 가장 낮았던 어댑터가 `best/`에 있고 `completed.json`이 있으면 완료예요. 보류 점수는 어댑터를 고르는 기준이 아니에요.
+
+완료된 `best/adapter_model.safetensors`는 원본 모델과 함께 쓰는 추가 가중치예요. `run-spec.json`에 기록한 기반·토크나이저, 캐릭터 지침, 답변 서식과 같은 조건에서 먼저 비송출로 비교해 주세요. Qwen은 생각 출력을 끈 채팅 서식을, GPT-2는 `System:`, `User:`, `Assistant:` 머리말과 줄바꿈 두 개로 이전 발화를 나누는 형식을 써요. 학습은 기존 모델이나 방송 설정을 자동 변경하지 않아요.
+
+## 5. 같은 학습을 다른 컴퓨터에서 이어 하기
+
+작업대가 Colab으로 자동 업로드하거나 대신 실행하지 않아요. **재개용 저장을 처음부터 켠 미완료 학습**만 처음 정한 반복 횟수 안에서 이어 할 수 있어요. 먼저 학습을 중지하고, 공유 허락 범위를 확인한 뒤 내 비공개 실행 공간에 아래를 직접 복사해요. 같은 결과 폴더를 두 학습에서 동시에 쓰지 마세요.
+
+1. 동일한 NewAI 소스와 Python 학습 도구. `model/requirements-context.txt`를 설치하고 `run-spec.json`의 `versions`에 기록한 버전을 맞춰요. 학습 상태를 읽으려면 NumPy 버전도 맞춰 주세요.
+2. 내보낸 **검수본 폴더 전체**, 그리고 `run-spec.json`과 `checkpoint-*`가 함께 있는 **결과 폴더 전체**. 원본 MP4와 미검수 글은 필요 없어요. 내가 만든 신뢰할 수 있는 체크포인트만 열어요. 재개 상태는 공유용 모델 파일이 아니에요.
+3. 같은 기반 모델 원본. 미리 설치한 프리셋이라면 새 컴퓨터에서 `python -m model.finetune.models qwen3-0.6b --cache /content/newai-models`(GPT-2는 `gpt2`)로 같은 버전을 받을 수 있어요. 출력된 모델 폴더를 아래 `--base`에 사용해요.
+
+새 환경에서 NewAI 소스 폴더를 연 뒤 실행하는 예시예요. Colab에서 GPU를 선택했다면 `--cuda`를 붙이고, CPU라면 빼요.
+
+```sh
+python -m pip install -r model/requirements-context.txt
+python -m model.finetune.training --resume --bundle /content/reviewed \
+  --base /content/newai-models/qwen3-0.6b-c1899de289a0 \
+  --out /content/my-unfinished-run --cuda
+```
+
+재개할 때 기존 결과 폴더를 선택하는 것은 위 명령에서만 가능해요. 설정을 새로 지정하지 않아요. 검수본과 모델 파일이 원래 것과 같은지 확인하고, 온전히 저장된 마지막 단계부터 시작해요. `completed.json`이 이미 있는 학습은 재개 대상이 아니에요. 다른 장치에서도 수치가 똑같다는 뜻은 아니에요.
+
+처음부터 다른 컴퓨터에서 학습하려면 `--resume`을 빼고 아직 없는 결과 폴더를 지정해요. 재개용 기록을 남기려면 `--save-checkpoints`, 평가 요약도 원하면 `--save-report`를 붙여요. 결과 파일과 학습된 어댑터도 비공개로 보관해 주세요.
 
 ## 확인 범위
 
-가상 MP4와 직접 쓴 문답만으로 자막 트랙·OCR → 사용자 검수 → 다시 열기·내보내기 → 작은 가상 기반 모델의 CPU LoRA를 확인합니다. 실제 방송 영상·채팅을 가져오지 않았고, 캐릭터 품질 향상이나 실제 PC의 CUDA·Windows 설치를 확인했다는 뜻은 아니에요.
+가상 MP4로 읽기·검수·내보내기를 확인했어요. 공개된 Qwen3·GPT-2 원본을 설치했으며, 가상 문답으로 GPT-2와 소형 Qwen 시험 모델의 CPU 학습·다른 폴더에서 재개를 확인했어요. 실제 방송 영상·채팅, 캐릭터 품질 향상, Windows·CUDA·Colab 환경은 시험하지 않았어요.

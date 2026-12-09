@@ -26,6 +26,14 @@ class MediaError(ValueError):
     pass
 
 
+class ToolFailed(MediaError):
+    def __init__(self, message, code, stderr):
+        super().__init__(message)
+        self.code = code
+        # Diagnose common errors in memory; don't display or save raw stderr (it can contain paths).
+        self.detail = stderr[-8192:].decode('utf-8', errors='replace').casefold()
+
+
 class Cancelled(Exception):
     pass
 
@@ -59,12 +67,13 @@ class Job:
     def __init__(self, notify=lambda _text: None):
         self.stopped = Event()
         self.notify = notify
+        self.mp4_modes = {}
 
     def check(self):
         if self.stopped.is_set():
             raise Cancelled
 
-    def run(self, program, args, *, timeout, error, data=None):
+    def run(self, program, args, *, timeout, error, data=None, source=None):
         self.check()
         binary = shutil.which(program)
         if not binary:
@@ -74,15 +83,20 @@ class Job:
         env.pop('FFREPORT', None)  # Don't let FFmpeg create a report containing the input path.
         if program == 'tesseract':
             env['OMP_THREAD_LIMIT'] = '1'  # Avoid nested workers for each small selected region.
-        with subprocess.Popen([binary, *map(str, args)], stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, **options) as process:
+        stdin = source if source is not None else (subprocess.PIPE if data is not None else subprocess.DEVNULL)
+        try:
+            process = subprocess.Popen([binary, *map(str, args)], stdin=stdin, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, env=env, **options)
+        except OSError as issue:
+            raise MediaError(f'{program}을 실행하지 못했어요. 이 운영체제에 맞는 설치본인지 확인해 주세요.') from issue
+        with process:
             limit = monotonic() + timeout
             done = Event()
             output = []
 
             def exchange():
                 try:
-                    output.append(process.communicate(input=data)[0])
+                    output.append(process.communicate(input=data))
                 except OSError:
                     pass
                 finally:
@@ -95,15 +109,20 @@ class Job:
                 while not done.wait(0.12):
                     self.check()
                     if monotonic() >= limit:
-                        raise MediaError('글자를 읽는 데 너무 오래 걸려요. 더 짧은 구간을 선택해 주세요.')
+                        hint = ('영상이 내 컴퓨터에 모두 내려받아졌는지 확인해 주세요.' if program == 'ffprobe'
+                                else '짧은 구간이나 다른 시각에서 다시 시도해 주세요.')
+                        raise MediaError(f'{program}이 제시간에 응답하지 않았어요. {hint}')
             finally:
                 if process.poll() is None:
                     process.kill()
                 io.join()
             self.check()
-            if process.returncode or not output:
+            if not output:
                 raise MediaError(error)
-            return output[0]
+            stdout, stderr = output[0]
+            if process.returncode:
+                raise ToolFailed(error, process.returncode, stderr)
+            return stdout
 
 
 def signature(path):
@@ -111,19 +130,83 @@ def signature(path):
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
-def input_args(path):
-    # Force a local MP4 demuxer; don't follow external track references or network protocols.
-    return ['-protocol_whitelist', 'file', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0', '-i', path]
+def input_args(path, descriptor=False):
+    if descriptor:
+        # FFmpeg 6+: a seekable, already-open stdin file. No filename is parsed by FFmpeg,
+        # and only fd: is permitted for input (not paths from the media or network URLs).
+        return ['-protocol_whitelist', 'fd', '-f', 'mov', '-i', 'fd:']
+    return ['-protocol_whitelist', 'file', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0',
+            '-i', 'file:' + os.fspath(path)]
+
+
+def input_issue(error):
+    detail = error.detail
+    if any(word in detail for word in ('option not found', 'unrecognized option', 'protocol not found',
+                                        'not on whitelist', 'unknown input format')):
+        return 'options'
+    if 'moov atom not found' in detail:
+        return 'header'
+    if 'invalid data found' in detail:
+        return 'format'
+    if any(word in detail for word in ('permission denied', 'access is denied', 'share violation')):
+        return 'access'
+    if 'no such file or directory' in detail or 'error opening input' in detail:
+        return 'path'
+    return None
+
+
+def explain_input(program, error):
+    hints = {
+        'options': f'{program}이 MP4 읽기에 필요한 옵션을 지원하지 않아요. ffmpeg와 ffprobe를 같은 최신 배포본으로 맞춰 주세요.',
+        'header': '영상에 MP4 재생 정보가 없어요. 내려받기를 끝내거나 원본을 다시 MP4로 내보내 주세요.',
+        'format': '파일 내용이 읽을 수 있는 MP4 형식이 아니에요. 이름만 바꾸지 말고 원본을 MP4로 내보내 주세요.',
+        'access': '영상에 접근할 수 없어요. 다른 프로그램에서 파일을 닫고 내 컴퓨터의 폴더에 복사해 주세요.',
+        'path': '영상 위치를 읽지 못했어요. 파일을 내 컴퓨터에 모두 내려받아 짧은 경로의 폴더에서 다시 열어 주세요.',
+    }
+    return MediaError(hints.get(input_issue(error), f'{error} ({program} 종료 코드 {error.code})'))
+
+
+def run_mp4(job, program, path, before, after=(), *, timeout, error):
+    def run(descriptor):
+        command = [*before, *input_args(path, descriptor), *after]
+        if not descriptor:
+            return job.run(program, command, timeout=timeout, error=error)
+        try:
+            source = path.open('rb')
+        except OSError as issue:
+            raise MediaError('내 컴퓨터에서 영상 파일을 읽을 수 없어요. 파일 위치와 접근 권한을 확인해 주세요.') from issue
+        with source:
+            return job.run(program, command, timeout=timeout, error=error, source=source)
+
+    descriptor = job.mp4_modes.get(program, False)
+    try:
+        return run(descriptor)
+    except ToolFailed as first:
+        if input_issue(first) not in (None, 'options', 'path', 'access'):
+            raise explain_input(program, first) from first
+        try:
+            raw = run(not descriptor)
+        except ToolFailed as second:
+            # On an older build the fallback may itself be unsupported. Keep the useful input error.
+            failure = first if input_issue(second) == 'options' else second
+            raise explain_input(program, failure) from failure
+        job.mp4_modes[program] = not descriptor
+        return raw
 
 
 def open_video(job, path):
-    path = path.resolve(strict=True)
+    try:
+        path = path.resolve(strict=True)
+        stamp = signature(path)
+    except PermissionError as error:
+        raise MediaError('영상에 접근할 수 없어요. 파일 위치와 읽기 권한을 확인해 주세요.') from error
+    except (OSError, RuntimeError) as error:
+        raise MediaError('선택한 영상을 찾을 수 없어요. 파일을 내 컴퓨터에 내려받아 다시 선택해 주세요.') from error
     if path.suffix.lower() != '.mp4' or not path.is_file():
         raise MediaError('이 컴퓨터의 MP4 파일을 선택해 주세요.')
-    stamp = signature(path)
-    raw = job.run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=index,codec_name,codec_type,duration:'
-                             'stream_tags=language:stream_disposition=attached_pic', '-of', 'json', *input_args(path)],
-                  timeout=25, error='MP4를 열 수 없어요. 파일이 손상되지 않았는지 확인해 주세요.')
+    raw = run_mp4(job, 'ffprobe', path, ['-v', 'error', '-show_entries', 'format=duration:stream=index,codec_name,codec_type,duration:'
+                                        'stream_tags=language:stream_disposition=attached_pic', '-of', 'json'],
+                  timeout=25, error='영상의 재생 정보를 읽지 못했어요. 파일과 FFmpeg 설치본을 확인해 주세요.')
     try:
         info = json.loads(raw)
         streams = info.get('streams', [])
@@ -138,21 +221,29 @@ def open_video(job, path):
         tracks = tuple(Track(item['index'], item.get('codec_name', ''),
                              re.sub(r'[^a-zA-Z0-9-]', '', item.get('tags', {}).get('language', ''))[:12])
                        for item in streams if item.get('codec_type') == 'subtitle')
-    except (KeyError, TypeError, ValueError, OverflowError, StopIteration) as error:
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError, StopIteration) as error:
         raise MediaError('재생 시간이나 영상 트랙을 읽을 수 없어요. 일반 MP4로 다시 저장해 주세요.') from error
     job.notify('같은 영상이 다른 분할에 들어가지 않도록 원본을 구분하는 중이에요.')
     digest = sha256()
-    with path.open('rb') as file:
-        while block := file.read(1024**2):
-            job.check()
-            digest.update(block)
-    if signature(path) != stamp:
+    try:
+        with path.open('rb') as file:
+            while block := file.read(1024**2):
+                job.check()
+                digest.update(block)
+        current = signature(path)
+    except OSError as error:
+        raise MediaError('영상 파일을 계속 읽을 수 없어요. 내 컴퓨터에 모두 내려받은 MP4를 다시 선택해 주세요.') from error
+    if current != stamp:
         raise MediaError('읽는 동안 영상이 바뀌었어요. 파일을 다시 열어 주세요.')
     return Video(path, 'v:' + digest.hexdigest(), video['index'], duration, tracks, stamp)
 
 
 def verify(video):
-    if signature(video.path) != video.signature:
+    try:
+        current = signature(video.path)
+    except OSError as error:
+        raise MediaError('영상 파일을 다시 읽을 수 없어요. MP4를 다시 선택해 주세요.') from error
+    if current != video.signature:
         raise MediaError('처음 열었을 때와 영상이 달라요. MP4를 다시 열어 주세요.')
 
 
@@ -210,8 +301,8 @@ def subtitles(job, video, track, start, end):
     check_range(video, start, end)
     if track not in video.tracks or track.codec not in TEXT_CODECS:
         raise MediaError('읽을 수 있는 글자 자막 트랙을 선택해 주세요.')
-    raw = job.run('ffmpeg', ['-nostdin', '-v', 'error', *input_args(video.path), '-map', f'0:{track.index}',
-                             '-t', seconds(end), '-c:s', 'srt', '-fs', MAX_SRT, '-f', 'srt', 'pipe:1'],
+    raw = run_mp4(job, 'ffmpeg', video.path, ['-nostdin', '-v', 'error'],
+                  ['-map', f'0:{track.index}', '-t', seconds(end), '-c:s', 'srt', '-fs', MAX_SRT, '-f', 'srt', 'pipe:1'],
                   timeout=75, error='이 트랙을 글자로 읽을 수 없어요. 화면에 보이는 자막은 영역을 골라 읽어 보세요.')
     verify(video)
     if len(raw) >= MAX_SRT:
@@ -225,10 +316,9 @@ def frame(job, video, at, *, for_ocr=False):
     max_w, max_h = (1920, 1080) if for_ocr else (960, 540)
     filters = (f"scale='min({max_w},iw)':'min({max_h},ih)':force_original_aspect_ratio=decrease:"
                'force_divisible_by=2,setsar=1')
-    return job.run('ffmpeg', ['-nostdin', '-v', 'error', '-ss', seconds(at), '-threads', '2',
-                             *input_args(video.path), '-map', f'0:{video.video_index}', '-frames:v', '1',
-                             '-filter_threads', '1', '-vf', filters, '-an', '-sn', '-dn', '-threads', '1',
-                             '-c:v', 'png', '-f', 'image2pipe', 'pipe:1'], timeout=18,
+    return run_mp4(job, 'ffmpeg', video.path, ['-nostdin', '-v', 'error', '-ss', seconds(at), '-threads', '2'],
+                   ['-map', f'0:{video.video_index}', '-frames:v', '1', '-filter_threads', '1', '-vf', filters,
+                    '-an', '-sn', '-dn', '-threads', '1', '-c:v', 'png', '-f', 'image2pipe', 'pipe:1'], timeout=18,
                    error='이 시각의 화면을 읽지 못했어요. 조금 앞의 시각으로 다시 시도해 주세요.')
 
 

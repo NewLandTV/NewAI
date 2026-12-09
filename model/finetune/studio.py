@@ -129,7 +129,7 @@ class Studio(QMainWindow):
 
     def can_leave(self):
         if self.busy:
-            QMessageBox.information(self, '작업이 진행 중이에요', '영상 읽기 또는 학습을 완료하거나 각 화면에서 중지한 뒤 다시 시도해 주세요.')
+            QMessageBox.information(self, '작업이 진행 중이에요', '영상 읽기, 모델 설치 또는 학습을 완료하거나 중지한 뒤 다시 시도해 주세요.')
             return False
         if not self.review.can_replace():
             return False
