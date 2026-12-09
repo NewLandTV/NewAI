@@ -8,7 +8,9 @@ NewAI는 내 컴퓨터의 모델로 답하는 디스코드 봇이자, 유아에�
 
 ## 개발 브랜치 · 로컬 파인튜닝 작업대
 
-**`NewAI-Finetune.cmd`**는 방송 작업대와 별도로 열어요. 내 컴퓨터의 MP4 자막 트랙·화면 자막·화면 채팅을 읽거나 질문과 답을 직접 적고, 검수한 문답만 내보낼 수 있어요. 같은 출처를 학습·검증·보류로 나눠 보관하고, 로컬 Qwen 가중치로 학습을 직접 시작하면 새 LoRA 어댑터가 만들어져요. 기존 방송이나 Discord의 모델은 바뀌지 않아요. [설치·사용 안내](docs/finetune-workbench.md)
+Windows에서는 [develop 소스 ZIP](https://github.com/NewLandTV/NewAI/archive/refs/heads/develop.zip)을 새 폴더에 모두 풀고 **`NewAI-Finetune.cmd`**를 열어요. 검수한 MP4 자막·화면 글자나 직접 쓴 문답으로 Qwen3·GPT-2 원본에 LoRA를 학습해요. 재개용 체크포인트와 검증·보류 평가 요약은 선택해서 남겨요. 기존 `NewAI.cmd`, 방송 및 Discord 설정은 바뀌지 않아요.
+
+[처음 실행·모델 설치 안내](docs/finetune-workbench.md) · [MP4가 열리지 않을 때](docs/finetune-workbench.md#mp4가-열리지-않을-때) · [Colab 등에서 학습 재개](docs/finetune-workbench.md#5-같은-학습을-다른-컴퓨터에서-이어-하기)
 
 ## v1.7.1-dev · 방송 설정과 비송출 리허설
 

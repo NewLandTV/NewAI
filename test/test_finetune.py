@@ -1,6 +1,8 @@
 """Local workbench checks. The optional media and CPU fixtures use only synthetic data."""
 from dataclasses import replace
+from hashlib import sha256
 from importlib.util import find_spec
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -8,11 +10,15 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Event
 from time import monotonic
 import unittest
 from unittest.mock import patch
 
-from model.finetune import dataset as data, media, training
+from model.finetune import checkpoints, dataset as data, media, models, training
+
+
+HAS_TRAINING = all(find_spec(name) for name in ('torch', 'transformers', 'peft', 'accelerate'))
 
 
 def record(split, prompt, answer, name=None):
@@ -24,6 +30,13 @@ def choices():
     return (record('train', '가상 공방 지붕에 어떤 재료를 쓰나요?', '참나무 계단을 추천합니다.'),
             record('dev', '가상 정원의 입구는 어디인가요?', '동쪽에 있습니다.'),
             record('holdout', '가나 다라 마바 사아 자차 카타 파하 ' * 66, '평가용 문답입니다.'))
+
+
+def install_fixture():
+    files = {'config.json': b'{"model_type":"gpt2","n_positions":1024}', 'model.safetensors': b'fixture'}
+    preset = models.Preset('gpt2', 'GPT-2 124M · 영어 비교용', 'test/fixture', '0'*40, 'MIT',
+                           tuple((name, len(raw), sha256(raw).hexdigest()) for name, raw in files.items()))
+    return preset, files
 
 
 def sample_mp4(folder):
@@ -141,6 +154,85 @@ class TrainingBoundaryTests(unittest.TestCase):
             (root/'fixture.gguf').touch()
             with self.assertRaisesRegex(data.DatasetError, 'GGUF'):
                 training.inspect_base(root)
+            with self.assertRaisesRegex(data.DatasetError, 'GGUF'):
+                training.inspect_base(root/'fixture.gguf')
+            (root/'config.json').write_bytes(data.json_bytes({'model_type': 'exaone'}))
+            with self.assertRaisesRegex(data.DatasetError, 'EXAONE'):
+                training.inspect_base(root)
+
+
+class ModelInstallTests(unittest.TestCase):
+    def test_installs_only_verified_files_and_reuses_without_fetching(self):
+        preset, files = install_fixture()
+        with TemporaryDirectory() as directory:
+            cache = Path(directory)
+            with self.assertRaisesRegex(data.DatasetError, '설치본을 찾지'):
+                models.install(preset, cache, reuse_only=True, fetch=lambda *_: self.fail('unexpected download'))
+            with self.assertRaisesRegex(data.DatasetError, '검증하지 못했어요'):
+                models.install(preset, cache, fetch=lambda _, name: BytesIO(bytes(len(files[name]))))
+            self.assertEqual(list(cache.iterdir()), [])
+            calls = []
+
+            def download(chosen, name):
+                self.assertIs(chosen, preset)
+                calls.append(name)
+                return BytesIO(files[name])
+
+            installed = models.install(preset, cache, fetch=download)
+            self.assertEqual(installed, preset.folder(cache))
+            self.assertEqual(calls, list(files))
+            self.assertEqual({p.name: p.read_bytes() for p in installed.iterdir()}, files)
+            self.assertEqual(models.install(preset, cache, reuse_only=True, fetch=lambda *_: self.fail('went online')), installed)
+            (installed/'model.safetensors').write_bytes(b'changed')
+            with self.assertRaisesRegex(data.DatasetError, '파일이 달라요'):
+                models.install(preset, cache, fetch=lambda *_: self.fail('replaced an existing install'))
+            self.assertEqual((installed/'model.safetensors').read_bytes(), b'changed')
+
+    def test_cancelled_download_keeps_no_install_or_partial_files(self):
+        preset, files = install_fixture()
+        stopped = Event()
+
+        def cancel_on_progress(*_):
+            stopped.set()
+
+        with TemporaryDirectory() as directory:
+            cache = Path(directory)
+            with self.assertRaises(models.InstallCancelled):
+                models.install(preset, cache, stopped=stopped, progress=cancel_on_progress,
+                               fetch=lambda _, name: BytesIO(files[name]))
+            self.assertEqual(list(cache.iterdir()), [])
+
+
+class CheckpointTests(unittest.TestCase):
+    def test_rotation_preserves_prior_best_until_and_after_new_checkpoint_is_complete(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkpoints.write_json(root/checkpoints.RECIPE,
+                                   {'schema': 'newai-finetune-run/2', 'resume_checkpoints': True})
+            _, recipe_hash = checkpoints.recipe(root)
+
+            def save(step, best, *, seal=True):
+                path = root/f'checkpoint-{step}'
+                path.mkdir()
+                for name in checkpoints.FILES:
+                    (path/name).write_bytes(b'fixture used only for integrity checks')
+                checkpoints.write_json(path/'trainer_state.json', {'global_step': step, 'best_global_step': best})
+                if seal:
+                    checkpoints.seal(path, step, recipe_hash)
+                return path
+
+            old_best, old, previous = save(9, 9), save(25, 9), save(50, 9)
+            current = save(60, 60, seal=False)
+            self.assertEqual(checkpoints.latest(root, recipe_hash)[0], previous)
+            checkpoints.seal(current, 60, recipe_hash)
+            checkpoints.trim(root, 60, 60, recipe_hash)
+            self.assertFalse(old.exists())
+            self.assertTrue(old_best.exists())
+            self.assertEqual(checkpoints.latest(root, recipe_hash)[0], current)
+            (current/'optimizer.pt').write_bytes(b'torn copy')
+            self.assertEqual(checkpoints.latest(root, recipe_hash)[0], previous)
+            with self.assertRaisesRegex(data.DatasetError, '완전히 저장된'):
+                checkpoints.latest(root, 'bad recipe hash')
 
 
 class MediaTests(unittest.TestCase):
@@ -164,6 +256,37 @@ class MediaTests(unittest.TestCase):
                 handle.write(b'fixture changed')
             with self.assertRaisesRegex(media.MediaError, '영상이 달라요'):
                 media.preview(media.Job(), original, 0)
+
+    def test_option_rejection_retries_the_same_local_file_without_passing_its_name(self):
+        job = media.Job()
+        with TemporaryDirectory() as directory:
+            path = Path(directory)/'가상 공방 #1 & 장면.mp4'
+            path.write_bytes(b'fixture')
+
+            def probe(program, args, *, timeout, error, source=None):
+                self.assertEqual(program, 'ffprobe')
+                if source is None:
+                    self.assertIn('file:' + str(path), args)
+                    self.assertIn('-enable_drefs', args)
+                    raise media.ToolFailed(error, 1, b"Failed to set value '0': Option not found")
+                self.assertEqual(args[args.index('-protocol_whitelist') + 1], 'fd')
+                self.assertEqual(args[-2:], ['-i', 'fd:'])
+                self.assertNotIn(str(path), ' '.join(args))
+                self.assertEqual(source.read(), b'fixture')
+                return b'{"streams":[{"index":0,"codec_type":"video","duration":"2.0"}]}'
+
+            with patch.object(job, 'run', side_effect=probe) as runner:
+                self.assertEqual(media.open_video(job, path).duration_ms, 2000)
+                self.assertEqual(media.open_video(job, path).duration_ms, 2000)
+                self.assertEqual(runner.call_count, 3)
+            for diagnostic, message in [(b'Option not found', '옵션을 지원하지'),
+                                        (b'moov atom not found', '재생 정보가 없어요'),
+                                        (b'Permission denied', '접근할 수 없어요')]:
+                with self.subTest(message=message), patch.object(job, 'run', side_effect=media.ToolFailed(
+                        '읽지 못했어요', 1, diagnostic + b' private-name.mp4')):
+                    with self.assertRaisesRegex(media.MediaError, message) as error:
+                        media.open_video(job, path)
+                    self.assertNotIn('private-name', str(error.exception))
 
 
 def tiny_qwen(folder):
@@ -192,6 +315,77 @@ def tiny_qwen(folder):
     model.save_pretrained(folder, safe_serialization=True)
 
 
+@unittest.skipUnless(HAS_TRAINING, 'Optional local training dependencies are required')
+class ResumeTrainingTests(unittest.TestCase):
+    def test_resume_mid_epoch_after_moving_model_export_and_run(self):
+        from safetensors.torch import load_file
+        import torch
+
+        interrupt = '''
+from model.finetune import training
+original = training.emit
+def emit(event, **details):
+    original(event, **details)
+    if event == 'checkpoint' and details['step'] == 25:
+        raise KeyboardInterrupt
+training.emit = emit
+raise SystemExit(training.main())
+'''
+
+        def run(paths, launcher, args, **kwargs):
+            options = [arg for option, path in zip(('--bundle', '--base', '--out'), paths) for arg in (option, str(path))]
+            command = [sys.executable, '-u', *launcher, *options, *args]
+            return subprocess.run(command, cwd=Path(__file__).resolve().parents[1], capture_output=True,
+                                  encoding='utf-8', timeout=90, env={**os.environ, 'PYTHONIOENCODING': 'utf-8'}, **kwargs)
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, moved = root/'처음 위치', root/'다른 위치'
+            source.mkdir()
+            paths = tuple(source/name for name in ('검수본', '원본 모델', '결과'))
+            bundle, base, out = paths
+            tiny_qwen(base)
+            rows = [record('train', f'가상 상자 {i}번은 무슨 색인가요?', '회색이에요.', f'상자 {i}') for i in range(52)]
+            held = record('holdout', '가상 다락에는 무엇이 있나요?', '우산이 있어요.')
+            data.export_bundle(bundle, [*rows, choices()[1], held])
+            start = ['--epochs', '2', '--context', '256', '--system-stdin', '--save-checkpoints', '--save-report']
+            first = run(paths, ['-c', interrupt], start, input='가상 캐릭터로 답해요.')
+            self.assertEqual(first.returncode, 130, first.stdout + first.stderr)
+            self.assertFalse((out/'completed.json').exists())
+            self.assertFalse((out/'evaluation-summary.json').exists())
+            _, recipe_hash = checkpoints.recipe(out)
+            latest, state = checkpoints.latest(out, recipe_hash)
+            self.assertEqual(latest.name, 'checkpoint-25')
+            self.assertEqual(state['best_global_step'], 13)
+
+            source.rename(moved)
+            bundle, base, out = paths = tuple(moved/path.name for path in paths)
+            partial = out/'checkpoint-26'
+            partial.mkdir()
+            (partial/checkpoints.MARK).write_text('{}', encoding='utf-8')
+            resumed = run(paths, ['-m', 'model.finetune.training'], ['--resume'])
+            self.assertEqual(resumed.returncode, 0, resumed.stdout + resumed.stderr)
+            self.assertIn('저장된 25단계부터', resumed.stdout)
+            events = [json.loads(line.removeprefix(training.EVENT)) for line in resumed.stdout.splitlines()
+                      if line.startswith(training.EVENT)]
+            self.assertEqual([event['step'] for event in events if event['event'] == 'step'], [26])
+            self.assertEqual([x['event'] for x in events if x['event'] in ('validation', 'holdout', 'complete')],
+                             ['validation', 'holdout', 'complete'])
+
+            reference = root/'멈추지 않은 비교'
+            baseline = run((bundle, base, reference), ['-m', 'model.finetune.training'], start, input='가상 캐릭터로 답해요.')
+            self.assertEqual(baseline.returncode, 0, baseline.stdout + baseline.stderr)
+            report = data.decoded((out/'evaluation-summary.json').read_bytes())
+            expected = data.decoded((reference/'evaluation-summary.json').read_bytes())
+            self.assertEqual(report['holdout']['status'], 'scored')
+            self.assertNotIn(held.pairs[0][1], str(report))
+            self.assertEqual([x['step'] for x in report['validation']], [13, 26])
+            self.assertAlmostEqual(report['best_validation_loss'], expected['best_validation_loss'], places=5)
+            self.assertAlmostEqual(report['holdout']['loss'], expected['holdout']['loss'], places=5)
+            weights = [load_file(str(path/'best'/'adapter_model.safetensors')) for path in (out, reference)]
+            torch.testing.assert_close(*weights)
+
+
 @unittest.skipUnless(find_spec('PySide6'), 'PySide6 is required for local window checks')
 class StudioTests(unittest.TestCase):
     @classmethod
@@ -217,6 +411,43 @@ class StudioTests(unittest.TestCase):
         while not test() and monotonic() < until:
             QTest.qWait(25)
         self.assertTrue(test(), f'{self.window.video.status.text()} / {self.window.training.status.text()}')
+
+    def respond(self, opener, text):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QMessageBox
+
+        answered = []
+
+        def press():
+            dialog = self.app.activeModalWidget()
+            if isinstance(dialog, QMessageBox):
+                for button in dialog.buttons():
+                    if button.text() == text:
+                        answered.append(text)
+                        button.click()
+                        return
+                dialog.reject()
+
+        timer = QTimer(self.window)
+        timer.setSingleShot(True)
+        timer.timeout.connect(press)
+        timer.start(30)
+        try:
+            opener.click()
+        finally:
+            timer.stop()
+            timer.deleteLater()
+        self.assertEqual(answered, [text])
+
+    def choose_training_paths(self, bundle, base, out):
+        from PySide6.QtWidgets import QFileDialog, QPushButton
+
+        panel = self.window.training
+        for name, path in [('검수 데이터셋 선택', bundle), ('기반 모델 선택', base), ('결과 폴더 선택', out)]:
+            target = next(btn for btn in panel.findChildren(QPushButton) if btn.accessibleName() == name)
+            with (patch.object(QFileDialog, 'getExistingDirectory', return_value=str(path)),
+                  patch.object(QFileDialog, 'getSaveFileName', return_value=(str(path), ''))):
+                target.click()
 
     def test_direct_entry_requires_review_and_keeps_no_draft(self):
         from PySide6.QtWidgets import QFileDialog
@@ -315,12 +546,56 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(data.load_bundle(out)[0]['train'], before)
             self.assertEqual(win.training.paths['bundle'], out)
 
-    @unittest.skipUnless(all(find_spec(name) for name in ('torch', 'transformers', 'peft', 'accelerate')),
-                         'Optional local training dependencies are required')
-    def test_confirm_cancel_and_finish_cpu_lora_without_scoring_holdout(self):
-        from PySide6.QtCore import QTimer
-        from PySide6.QtWidgets import QFileDialog, QMessageBox, QPushButton
+    def test_model_install_confirmation_cancel_and_offline_reuse(self):
+        preset, files = install_fixture()
+        begun, release = Event(), Event()
 
+        class DelayedFile(BytesIO):
+            def read1(self, size):
+                begun.set()
+                if not release.wait(5):
+                    raise TimeoutError
+                return super().read1(size)
+
+        self.window.tabs.setCurrentIndex(2)
+        ui = self.window.training
+        with TemporaryDirectory() as directory, patch.dict(models.PRESETS, {'gpt2': preset}):
+            ui.cache = Path(directory)
+            ui.model_choices.setCurrentIndex(ui.model_choices.findData('gpt2'))
+            with patch.object(models, 'open_file', side_effect=lambda _, name: DelayedFile(files[name])) as fetch:
+                self.respond(ui.get_model, '취소')
+                self.assertFalse(ui.busy)
+                fetch.assert_not_called()
+                try:
+                    self.respond(ui.get_model, '모델 받기')
+                    self.wait(begun.is_set)
+                    self.assertTrue(ui.busy)
+                    self.assertFalse(ui.form.isEnabled())
+                    self.assertEqual(ui.stop.text(), '설치 중지')
+                    ui.stop.click()
+                finally:
+                    release.set()
+                    self.wait(lambda: not ui.busy)
+                self.assertIn('설치를 중지', ui.status.text())
+                self.assertNotIn('base', ui.paths)
+                self.assertEqual(list(ui.cache.iterdir()), [])
+
+            with patch.object(models, 'open_file', side_effect=lambda _, name: BytesIO(files[name])) as fetch:
+                ui.context.setCurrentIndex(ui.context.findData(2048))
+                self.respond(ui.get_model, '모델 받기')
+                self.wait(lambda: not ui.busy)
+                self.assertEqual(fetch.call_count, len(files))
+            self.assertEqual(ui.paths.get('base'), preset.folder(ui.cache))
+            self.assertEqual(ui.context.currentData(), 1024)
+            self.assertEqual(ui.get_model.text(), '설치본 선택')
+            with patch.object(models, 'open_file') as fetch:
+                ui.get_model.click()
+                self.wait(lambda: not ui.busy)
+                fetch.assert_not_called()
+            self.assertIn('이번 학습에 선택', ui.status.text())
+
+    @unittest.skipUnless(HAS_TRAINING, 'Optional local training dependencies are required')
+    def test_confirm_cancel_and_finish_cpu_lora_without_scoring_holdout(self):
         win = self.window
         win.tabs.setCurrentIndex(2)
         ui = win.training
@@ -329,42 +604,52 @@ class StudioTests(unittest.TestCase):
             base, bundle, out = root/'가상 Qwen3', root/'검수본', root/'학습 완료'
             tiny_qwen(base)
             data.export_bundle(bundle, choices())
-            for name, path in [('검수 데이터셋 선택', bundle), ('기반 모델 선택', base), ('결과 폴더 선택', out)]:
-                target = next(btn for btn in ui.findChildren(QPushButton) if btn.accessibleName() == name)
-                with (patch.object(QFileDialog, 'getExistingDirectory', return_value=str(path)),
-                      patch.object(QFileDialog, 'getSaveFileName', return_value=(str(path), ''))):
-                    target.click()
-
-            def confirm(text):
-                def press():
-                    dialog = self.app.activeModalWidget()
-                    if isinstance(dialog, QMessageBox):
-                        for button in dialog.buttons():
-                            if button.text() == text:
-                                button.click()
-                                return
-                        dialog.reject()
-                QTimer.singleShot(30, press)
-                ui.start.click()
-
-            confirm('취소')
+            self.choose_training_paths(bundle, base, out)
+            self.assertFalse(ui.keep_checkpoints.isChecked())
+            self.assertFalse(ui.save_report.isChecked())
+            self.respond(ui.start, '취소')
             self.assertFalse(ui.busy)
             self.assertFalse(out.exists())
-            confirm('이 PC에서 시작')
+            self.respond(ui.start, '이 PC에서 시작')
             self.assertTrue(ui.busy)
             ui.stop.click()
             self.wait(lambda: not ui.busy)
             self.assertFalse((out/'completed.json').exists())
             if out.exists():
                 ui.paths['out'] = out = root/'새 학습 완료'
-            confirm('이 PC에서 시작')
+            self.respond(ui.start, '이 PC에서 시작')
             self.wait(lambda: not ui.busy, timeout=65)
             self.assertEqual(ui.completed, out, ui.status.text())
             result = data.decoded((out/'completed.json').read_bytes())
             self.assertFalse(result['holdout_evaluated'])
+            self.assertFalse((out/'evaluation-summary.json').exists())
+            self.assertFalse(list(out.glob(f'checkpoint-*/{checkpoints.MARK}')))
             spec = data.decoded((out/'run-spec.json').read_bytes())
             self.assertEqual(spec['examples'], {'train': 1, 'dev': 1})
             self.assertTrue((out/'best'/'adapter_model.safetensors').stat().st_size)
+
+    @unittest.skipUnless(HAS_TRAINING, 'Optional local training dependencies are required')
+    def test_opt_in_checkpoint_and_holdout_summary(self):
+        self.window.tabs.setCurrentIndex(2)
+        ui = self.window.training
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            base, bundle, out = root/'가상 Qwen3', root/'검수본', root/'평가 있는 결과'
+            tiny_qwen(base)
+            held = record('holdout', '가상 공방 창가에는 무엇이 있나요?', '작은 화분이 있어요.')
+            data.export_bundle(bundle, (*choices()[:2], held))
+            self.choose_training_paths(bundle, base, out)
+            ui.keep_checkpoints.click()
+            ui.save_report.click()
+            self.respond(ui.start, '이 PC에서 시작')
+            self.wait(lambda: not ui.busy, timeout=65)
+            self.assertEqual(ui.completed, out, ui.status.text())
+            self.assertIn('평가 요약도 저장', ui.status.text())
+            self.assertIn('보류 손실:', ui.validation.text())
+            self.assertTrue((out/'checkpoint-1'/checkpoints.MARK).is_file())
+            report = data.decoded((out/'evaluation-summary.json').read_bytes())
+            self.assertEqual(report['holdout']['status'], 'scored')
+            self.assertNotIn(held.pairs[0][1], str(report))
 
 
 if __name__ == '__main__':
