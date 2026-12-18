@@ -31,17 +31,20 @@ class ModelProcess {
         const modelEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => runtimeEnv.test(key)));
         this.child = spawn(executable, [path.join(__dirname, 'model', script), ...args],
             { env: modelEnv, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+        this.numbered = new Map();
+        this.lastId = 0;
         this.ready = this.waitFor('ready', startupTimeout);
         this.lines = createInterface({ input: this.child.stdout });
         this.lines.on('line', (line) => {
             try {
                 const message = JSON.parse(line);
-                if (!this.pending || message.type !== this.pending.type) throw new Error('예상하지 못한 모델 응답이에요.');
+                const job = Number.isInteger(message.id) ? this.numbered.get(message.id) : this.pending;
+                if (!job || message.type !== job.type) throw new Error('예상하지 못한 모델 응답이에요.');
                 if (message.type === 'answer') diagnostic('answer', { ms: message.generation_ms, first_ms: message.first_ms });
                 if (message.type === 'warmed') diagnostic('voice_warm', { ms: message.ms });
                 const known = Object.hasOwn(wireErrors, message.error) && wireErrors[message.error];
                 const error = message.error ? fault(...(known || ['MODEL_GENERATION', '로컬 모델이 응답을 만들지 못했어요.'])) : null;
-                this.finish(error, message.text);
+                this.finish(error, message.text, job);
             } catch (error) {
                 this.close(error);
             }
@@ -59,21 +62,35 @@ class ModelProcess {
         });
     }
 
-    finish(error, value) {
-        const pending = this.pending;
-        if (!pending) return;
-        this.pending = null;
-        clearTimeout(pending.timer);
-        if (error) pending.reject(error);
-        else pending.resolve(value);
+    finish(error, value, job = this.pending) {
+        if (!job) return;
+        if (job === this.pending) this.pending = null;
+        else this.numbered.delete(job.id);
+        clearTimeout(job.timer);
+        if (error) job.reject(error);
+        else job.resolve(value);
     }
 
     async request(message, type, timeout = 30_000) {
         await this.ready;
         if (this.closed) throw new Error('로컬 모델을 사용할 수 없어요.');
-        if (this.pending) throw Object.assign(new Error('모델이 사용 중이에요.'), { code: 'BUSY' });
+        if (this.pending || this.numbered.size) throw Object.assign(new Error('모델이 사용 중이에요.'), { code: 'BUSY' });
         const result = this.waitFor(type, timeout);
         this.child.stdin.write(`${JSON.stringify(message)}\n`);
+        return result;
+    }
+
+    // Numbered requests may overlap; the runtime tags each reply with the same number.
+    async requestNumbered(message, type, timeout, limit) {
+        await this.ready;
+        if (this.closed) throw new Error('로컬 모델을 사용할 수 없어요.');
+        if (this.pending || this.numbered.size >= limit) throw Object.assign(new Error('모델이 사용 중이에요.'), { code: 'BUSY' });
+        const id = ++this.lastId;
+        const result = new Promise((resolve, reject) => {
+            const timer = setTimeout(() => this.close(fault('TIMEOUT', '로컬 응답 시간이 초과됐어요.')), timeout);
+            this.numbered.set(id, { id, type, resolve, reject, timer });
+        });
+        this.child.stdin.write(`${JSON.stringify({ ...message, id })}\n`);
         return result;
     }
 
@@ -81,6 +98,7 @@ class ModelProcess {
         if (this.closed) return;
         this.closed = true;
         this.finish(error);
+        for (const job of [...this.numbered.values()]) this.finish(error, undefined, job);
         this.lines.close();
         this.child.stdin.destroy();
         this.child.kill();
@@ -117,17 +135,31 @@ class LocalModel extends ModelProcess {
     }
 }
 
+// One voice process serves everyone: a single synthesis model, two overlapping syntheses, recognition loaded on first use.
+const speechWorkers = 2;
+
 class LocalSpeech extends ModelProcess {
-    constructor({ python } = {}) { super('speech_runtime.py', [], { python, startupTimeout: 90_000 }); }
+    constructor({ python, script = 'speech_runtime.py' } = {}) {
+        super(script, ['--threads', '1', '--workers', String(speechWorkers), '--listen-on-demand'],
+            { python, startupTimeout: 90_000 });
+    }
 
-    transcript(pcm) { return this.request({ operation: 'stt', pcm: pcm.toString('base64') }, 'speech'); }
+    async transcript(pcm) {
+        if (!this.listening) await this.warm(true);
+        return this.request({ operation: 'stt', pcm: pcm.toString('base64') }, 'speech');
+    }
 
-    warm() { return this.request({ operation: 'warm' }, 'warmed', 75_000); }
+    async warm(listen = false) {
+        const loading = listen === true && !this.listening;
+        const result = await this.request({ operation: 'warm', ...(loading && { listen: true }) }, 'warmed', loading ? 120_000 : 75_000);
+        if (loading) this.listening = true;
+        return result;
+    }
 
     async synth(text) {
-        const pcm = await this.request({ operation: 'tts', text }, 'speech', 75_000);
+        const pcm = await this.requestNumbered({ operation: 'tts', text }, 'speech', 75_000, speechWorkers);
         return Buffer.from(pcm, 'base64');
     }
 }
 
-module.exports = { LocalModel, LocalSpeech, recognitionFailure };
+module.exports = { LocalModel, LocalSpeech, recognitionFailure, speechWorkers };

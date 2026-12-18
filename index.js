@@ -33,7 +33,7 @@ function voiceRuntime(notice, load = () => process.env.NEWAI_SERVICE_TICKET ? ne
             try {
                 notice('voice_loading');
                 speech = load();
-                await speech.warm();
+                await speech.warm(true);
                 if (stopped) return null;
                 notice(stage = 'voice_ready');
                 return speech;

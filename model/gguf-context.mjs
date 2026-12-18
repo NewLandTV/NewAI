@@ -74,11 +74,16 @@ export function systemMessage(voice, persona, broadcast, instructions, source, s
         '정해진 가상 상황이 없습니다. 어디서 무엇을 하는지 물으면 정해진 상황이 없다고 답하세요.');
 }
 
+const role = (name, text) => `<|im_start|>${name}\n${text}<|im_end|>\n`;
+
+export const systemTurn = (voice, persona, broadcast, instructions, source, scene, privateScene) =>
+    role('system', systemMessage(voice, persona, broadcast, instructions, source, scene, privateScene));
+
+const conversation = (prompt, history) => history.map(pair => role('user', clean(pair.user)) +
+    role('assistant', clean(pair.assistant))).join('') + role('user', clean(prompt)) + `<|im_start|>assistant\n${THINK_END}`;
+
 export function formatPrompt(prompt, history, voice, persona = false, broadcast, instructions, source, scene, privateScene) {
-    const role = (name, text) => `<|im_start|>${name}\n${text}<|im_end|>\n`;
-    return role('system', systemMessage(voice, persona, broadcast, instructions, source, scene, privateScene)) + history.map(pair => role('user', clean(pair.user)) +
-        role('assistant', clean(pair.assistant))).join('') + role('user', clean(prompt)) +
-        `<|im_start|>assistant\n${THINK_END}`;
+    return systemTurn(voice, persona, broadcast, instructions, source, scene, privateScene) + conversation(prompt, history);
 }
 
 export function publicText(value, maximum) {
@@ -107,6 +112,7 @@ export async function openModel(filename, { persona = false, guardedUA = true, a
     filename ??= process.env.NEWAI_GGUF || modelPath(dev ? (process.env.NEWAI_UA_PRESET || 'quality') : 'quality');
     const gpu = device === 'cuda' ? 'cuda' : !device && process.env.NEWAI_GPU === 'auto' ? 'auto' : false;
     let llama, model, context, sequence, completion, stage = 'init';
+    let head = { text: '', tokens: [] };
     const close = async () => {
         for (const part of [context, model, llama]) if (part) {
             try { await part.dispose(); } catch { /* still release the remaining resources */ }
@@ -138,16 +144,22 @@ export async function openModel(filename, { persona = false, guardedUA = true, a
             const privateScene = agentProfiles && request.privateScene === true;
             const guarded = (agentDev && guardedUA && uaBoundary(prompt, privateScene)) || policy(prompt, history, agentDev);
             if (guarded) return { text: guarded, guarded: true };
+            const system = systemTurn(request.voice === true, requestedPersona, request.broadcast,
+                agentProfiles && request.instructions, request.source, request.scene, privateScene);
             let tokens;
             do {
-                tokens = model.tokenize(formatPrompt(prompt, history, request.voice === true, requestedPersona, request.broadcast,
-                    agentProfiles && request.instructions, request.source, request.scene, privateScene), true);
+                tokens = model.tokenize(system + conversation(prompt, history), true);
             } while (tokens.length > 1650 && history.shift());
             if (tokens.length > 1650) return { text: agentDev ? '질문에서 가장 궁금한 부분을 한두 문장으로 좁혀 주시면 고맙겠습니다.' :
                 '질문에서 가장 궁금한 부분을 한두 문장으로 좁혀 줄래요?', guarded: true };
             const deadline = AbortSignal.timeout(request.voice ? DEADLINE.voice : DEADLINE.text);
             const signal = agentProfiles && request.signal ? AbortSignal.any([deadline, request.signal]) : deadline;
             const before = sequence.tokenMeter?.usedOutputTokens;
+            // Only the persona text is evaluated once and kept; every user's turn is erased after its answer.
+            if (!privateScene && head.text !== system) head = { text: system, tokens: model.tokenize(system, true) };
+            const shared = !privateScene && head.tokens.length < tokens.length && head.tokens.every((token, index) => token === tokens[index]) ?
+                head.tokens.length : 0;
+            let kept = 0;
             try {
                 let first;
                 const maxTokens = agentDev ? (request.voice ? 54 : privateScene || request.broadcast ? 64 : 92) : (request.voice ? 75 : 130);
@@ -156,6 +168,7 @@ export async function openModel(filename, { persona = false, guardedUA = true, a
                     seed, temperature: agentDev ? .52 : .7, topP: .8, topK: 20, repeatPenalty: { penalty: 1.1 },
                     customStopTriggers: STOP, disableContextShift: true, signal });
                 if (signal.aborted) return { text: '', guarded: false, timed_out: true };
+                kept = shared;
                 const raw = publicText(text, request.voice ? 180 : 800);
                 return { text: agentDev ? shortUA(raw, request.voice ? 105 : 220) : raw, guarded: false,
                     first_ms: first ?? null, generation_ms: Math.round(performance.now() - start),
@@ -164,8 +177,12 @@ export async function openModel(filename, { persona = false, guardedUA = true, a
                 if (!signal.aborted) throw gpu === 'cuda' ? deviceError(error, 'answer') : error;
                 return { text: '', guarded: false, timed_out: true };
             } finally {
-                // No prior user's prompt is retained as reusable inference context.
-                try { await sequence.clearHistory(); } catch (error) { if (!signal.aborted) throw gpu === 'cuda' ? deviceError(error, 'answer') : error; }
+                // No prior user's prompt is retained as reusable inference context; a finished answer keeps only the shared persona prefix.
+                try {
+                    if (kept && sequence.nextTokenIndex >= kept) {
+                        if (sequence.nextTokenIndex > kept) await sequence.eraseContextTokenRanges([{ start: kept, end: sequence.nextTokenIndex }]);
+                    } else await sequence.clearHistory();
+                } catch (error) { if (!signal.aborted) throw gpu === 'cuda' ? deviceError(error, 'answer') : error; }
             }
         },
     };

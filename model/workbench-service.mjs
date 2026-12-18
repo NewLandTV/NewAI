@@ -8,24 +8,33 @@ import { openModel, modelPath } from './gguf-context.mjs';
 import { endpointModel, fault, providerSpec, selection } from './providers.mjs';
 import runtime from '../local-model.js';
 
-const { LocalSpeech } = runtime;
+const { LocalSpeech, speechWorkers } = runtime;
 const channelField = { discord: 'discord_agent', 'ai-project': 'ai_agent', broadcast: 'broadcast_agent' };
 const ua = { id: 'ua', name: '유아(U.A.)', preset: 'quality', instructions: '', voice: true };
 const cudaErrors = new Set(['CUDA_INIT', 'CUDA_MEMORY', 'CUDA_LOAD', 'CUDA_RUNTIME']);
 
-function lane(max = 4) {
+// Jobs run in arrival order, one at a time. A lane with `share` > 1 lets that many `shared` jobs overlap;
+// any other job still runs alone.
+function lane(max = 4, share = 1) {
     const pending = [];
-    let running = false;
+    let running = 0, alone = false;
+    const fits = job => !running || (job.shared && !alone && running < share);
     const next = () => {
-        if (running || !pending.length) return;
-        const job = pending.shift();
-        job.cleanup();
-        running = true;
-        Promise.resolve().then(job.operation).then(job.resolve, job.reject).finally(() => { running = false; next(); });
+        while (pending.length && fits(pending[0])) {
+            const job = pending.shift();
+            job.cleanup();
+            running++;
+            alone = !job.shared;
+            Promise.resolve().then(job.operation).then(job.resolve, job.reject).finally(() => {
+                running--;
+                if (!job.shared) alone = false;
+                next();
+            });
+        }
     };
-    return (operation, signal, { wait, queued } = {}) => {
+    return (operation, signal, { wait, queued, shared = false } = {}) => {
         if (signal?.aborted) throw fault('CANCELLED');
-        if (pending.length + Number(running) >= max) throw fault('BUSY');
+        if (pending.length + running >= max) throw fault('BUSY');
         return new Promise((resolve, reject) => {
             let timer;
             const remove = code => {
@@ -34,15 +43,16 @@ function lane(max = 4) {
                 pending.splice(i, 1);
                 job.cleanup();
                 reject(fault(code));
+                next();
             };
             const abort = () => remove('CANCELLED');
-            const job = { operation, resolve, reject, cleanup: () => {
+            const job = { operation, resolve, reject, shared, cleanup: () => {
                 clearTimeout(timer);
                 signal?.removeEventListener('abort', abort);
             } };
             pending.push(job);
             signal?.addEventListener('abort', abort, { once: true });
-            if (running) {
+            if (pending[0] !== job || !fits(job)) {
                 if (wait) timer = setTimeout(() => remove('BUSY'), wait);
                 queued?.();
             }
@@ -60,8 +70,8 @@ export async function loadBuiltin(preset, device) {
 export function core(config, { load = loadBuiltin, connect = endpointModel, credentials = {},
     speechFactory = () => new LocalSpeech(), observe = () => {}, deviceStatus = () => {}, broadcastWait = 35_000 } = {}) {
     const agents = new Map([['ua', { ...ua, preset: config.preset, model: config.ua_model }], ...config.agents.map(agent => [agent.id, agent])]);
-    const modelLane = lane(), catalogLane = lane(), speechLane = lane();
-    let model, presetKey, fallback, speech, warmed = false;
+    const modelLane = lane(), catalogLane = lane(), speechLane = lane(4, speechWorkers);
+    let model, presetKey, fallback, speech, warmed = false, listening = false;
     async function unload() {
         const previous = model;
         model = presetKey = fallback = undefined;
@@ -169,8 +179,11 @@ export function core(config, { load = loadBuiltin, connect = endpointModel, cred
                 try {
                     speech ??= speechFactory();
                     if (op === 'warm') {
-                        if (!warmed) await speech.warm();
+                        // Recognition is loaded only when a client that listens asks for it.
+                        const listen = input.listen === true;
+                        if (!warmed || (listen && !listening)) await speech.warm(listen);
                         warmed = true;
+                        listening ||= listen;
                         return true;
                     }
                     if (op === 'tts' && typeof input.text === 'string' && input.text.length <= 200) {
@@ -186,10 +199,10 @@ export function core(config, { load = loadBuiltin, connect = endpointModel, cred
                     }
                     throw fault('INVALID');
                 } catch (error) {
-                    if (speech?.closed) { speech = undefined; warmed = false; }
+                    if (speech?.closed) { speech = undefined; warmed = listening = false; }
                     throw error;
                 }
-            }, input.signal);
+            }, input.signal, { shared: op === 'tts' });
         },
         async close() { speech?.close(); await unload(); },
     };

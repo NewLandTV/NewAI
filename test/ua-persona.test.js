@@ -65,3 +65,72 @@ test('UA-only output normalizes common first-person forms, not other Korean word
     assert.equal(shortUA('내 마음은 가벼워집니다. 제 이름은 유아입니다.', 220), '유아의 마음은 가벼워집니다. 유아의 이름은 유아입니다.');
     assert.equal(shortUA('저 블록은 상자에서 나와 있습니다.', 220), '저 블록은 상자에서 나와 있습니다.');
 });
+
+test('an answer keeps only the persona text as reusable context and the next one starts from it', async () => {
+    const { openModel, systemTurn } = await import('../model/gguf-context.mjs');
+    const words = new Map();
+    const tokenize = text => Array.from(text.matchAll(/\S+|\s+/gu), ([piece]) => {
+        if (!words.has(piece)) words.set(piece, words.size + 1);
+        return words.get(piece);
+    });
+    const held = [];
+    const evaluated = [];
+    let clears = 0;
+    const sequence = {
+        get nextTokenIndex() { return held.length; },
+        async eraseContextTokenRanges(ranges) {
+            for (const { start, end } of [...ranges].reverse()) held.splice(start, end - start);
+        },
+        async clearHistory() { clears++; held.length = 0; },
+    };
+    let outcome = () => '안녕하세요.';
+    const completion = {
+        async generateCompletion(tokens, { signal }) {
+            let same = 0;
+            while (same < held.length && same < tokens.length && held[same] === tokens[same]) same++;
+            held.length = same;
+            evaluated.push(tokens.length - same);
+            held.push(...tokens.slice(same), 900_001, 900_002);
+            if (signal.aborted) return '';
+            return outcome();
+        },
+    };
+    const model = await openModel('fixture.gguf', { persona: 'dev', agentProfiles: true,
+        llamaFactory: async () => ({ gpu: false, dispose: async () => {}, loadModel: async () => ({
+            tokenize, createContext: async () => ({ getSequence: () => sequence, dispose: async () => {} }), dispose: async () => {} }) }),
+        completionFactory: () => completion });
+    const ask = (prompt, extra = {}) => model.answer({ prompt, history: [], agentPersona: 'dev', instructions: '', ...extra }, 1);
+    const persona = (voice = false) => tokenize(systemTurn(voice, 'dev', undefined, '', undefined, undefined, false));
+    try {
+        await ask('첫 번째 비공개 질문이에요');
+        assert.ok(evaluated[0] > persona().length, 'the first answer evaluates the whole prompt');
+        assert.deepEqual(held, persona(), 'only the persona text stays in the context, not the question or the answer');
+        const first = evaluated[0];
+        await ask('두 번째 질문이에요');
+        assert.ok(evaluated[1] < first / 10, `reused the persona text (${evaluated[1]} of ${first})`);
+        assert.deepEqual(held, persona());
+
+        const voice = await ask('소리로 답해 주세요', { voice: true });
+        assert.equal(voice.guarded, false);
+        assert.ok(evaluated[2] > evaluated[1] && evaluated[2] < first, 'a different persona text reuses only what it shares');
+        assert.deepEqual(held, persona(true));
+
+        const before = clears;
+        await ask('가상 장면 질문이에요', { privateScene: true, scene: '비밀 장소' });
+        assert.equal(held.length, 0, 'a private scene is never kept');
+        assert.equal(clears, before + 1);
+        await ask('다시 한번 일반 질문이에요');
+        assert.equal(evaluated[4], first, 'nothing of the scene remained to reuse');
+
+        outcome = () => { throw new Error('generation failed'); };
+        await assert.rejects(ask('실패하는 질문이에요'), /generation failed/);
+        assert.equal(held.length, 0, 'a failed answer leaves nothing behind');
+        outcome = () => '안녕하세요.';
+        await ask('복구 뒤 질문이에요');
+        assert.deepEqual(held, persona());
+
+        const stopped = await ask('취소할 질문이에요', { signal: AbortSignal.abort() });
+        assert.equal(stopped.timed_out, true);
+        assert.equal(held.length, 0, 'a stopped answer leaves nothing behind');
+    } finally { await model.close(); }
+});

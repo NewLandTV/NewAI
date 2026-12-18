@@ -187,6 +187,12 @@ def main():
             if args.voice:
                 print('음성 엔진을 미리 준비하고 있어요. 소리는 아직 나가지 않아요.', flush=True)
                 bridge.prepare_voice()
+            if args.mic_device:
+                print('음성 인식을 미리 준비하고 있어요. 마이크는 /mic을 입력할 때만 켜져요.', flush=True)
+                try:
+                    bridge.prepare_listening()
+                except RuntimeError as error:
+                    print(f'음성 인식을 미리 준비하지 못했어요. /mic을 쓸 때 다시 시도해요. {error}', flush=True)
             if args.video_id:
                 import pytchat
 

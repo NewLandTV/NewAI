@@ -124,3 +124,39 @@ class AutoOutputTests(unittest.TestCase):
             self.assertEqual(bridge.worker.exchange.call_args.args[0], {'prompt': '방송 질문', 'history': [],
                              'voice': False, 'broadcast': 'retry' if retry else 'first'})
         self.assertEqual(len(bridge.history), 1)
+
+    def relay(self, flags, *, listening_error=None):
+        bridge = Mock()
+        bridge.prepare_model.return_value = {}
+        if listening_error:
+            bridge.prepare_listening.side_effect = RuntimeError(listening_error)
+        with patch.object(sys, 'argv', ['relay', *flags]), patch.dict('os.environ', {'NEWAI_SERVICE_TICKET': 'ticket'}), \
+                patch('ua_broadcast.NewAIUABridge') as factory, patch('ua_broadcast.director') as director, \
+                patch('sys.stdout', new_callable=StringIO) as shown:
+            factory.return_value.__enter__.return_value = bridge
+            main()
+        return bridge, director, shown.getvalue()
+
+    def test_a_chosen_microphone_loads_recognition_at_startup_and_a_failure_does_not_stop_the_relay(self):
+        bridge, director, shown = self.relay(['--mic-device', 'Microphone (USB)'])
+        bridge.prepare_listening.assert_called_once_with()
+        director.assert_called_once()
+        self.assertIn('/mic', shown)
+
+        bridge, director, shown = self.relay(['--mic-device', 'Microphone (USB)'], listening_error='음성 도구를 확인해 주세요.')
+        director.assert_called_once()
+        self.assertIn('미리 준비하지 못했어요', shown)
+        self.assertIn('음성 도구를 확인해 주세요.', shown)
+
+        bridge, director, _ = self.relay(['--director'])
+        bridge.prepare_listening.assert_not_called()
+        director.assert_called_once()
+
+    def test_listening_is_prepared_only_through_the_shared_connection_and_with_the_listen_flag(self):
+        with patch.dict('os.environ', {'NEWAI_SERVICE_TICKET': ''}):
+            bridge = NewAIUABridge(root=ROOT)
+        self.assertIsNone(bridge.shared)
+        bridge.prepare_listening()
+        bridge.shared = Mock()
+        bridge.prepare_listening()
+        bridge.shared.request.assert_called_once_with('warm', listen=True)

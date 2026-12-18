@@ -30,6 +30,11 @@ def worker_environment():
 class Worker:
     def __init__(self, command, cwd, env=None):
         self.inbox = Queue(maxsize=2)
+        self.slots = {}
+        self.last_id = 0
+        self.ended = False
+        self.slot_lock = Lock()
+        self.write_lock = Lock()
         self.proc = subprocess.Popen(command, cwd=cwd, env=env if env is not None else worker_environment(), stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                       encoding='utf-8', text=True, bufsize=1)
@@ -45,28 +50,60 @@ class Worker:
             while line := self.proc.stdout.readline(MAX_WIRE + 1):
                 if len(line) > MAX_WIRE or not line.endswith('\n'):
                     break
-                self.inbox.put_nowait(json.loads(line))
+                message = json.loads(line)
+                slot = self.slots.get(message.get('id')) if isinstance(message, dict) else None
+                (self.inbox if slot is None else slot).put_nowait(message)
         except (Full, ValueError, OSError):
             pass
         finally:
-            try:
-                self.inbox.put_nowait(None)
-            except Full:
-                pass
+            with self.slot_lock:
+                self.ended = True
+                waiting = list(self.slots.values())
+            for queue in (self.inbox, *waiting):
+                try:
+                    queue.put_nowait(None)
+                except Full:
+                    pass
 
     def _next(self, kind, timeout):
         try:
             result = self.inbox.get(timeout=timeout)
         except Empty as error:
             raise RuntimeError('로컬 NewAI가 제시간에 응답하지 않았어요.') from error
+        return self._checked(result, kind)
+
+    @staticmethod
+    def _checked(result, kind):
         if not isinstance(result, dict) or result.get('type') != kind or result.get('error'):
             raise RuntimeError('로컬 NewAI의 모델 또는 음성 응답을 읽을 수 없어요.')
         return result
 
     def exchange_data(self, request, kind, timeout):
-        self.proc.stdin.write(json.dumps(request, ensure_ascii=False) + '\n')
-        self.proc.stdin.flush()
+        with self.write_lock:
+            self.proc.stdin.write(json.dumps(request, ensure_ascii=False) + '\n')
+            self.proc.stdin.flush()
         return self._next(kind, timeout)
+
+    def exchange_overlapping(self, request, kind, timeout):
+        """Like exchange_data, but several threads may wait at once; each reply carries the number it was sent with."""
+        with self.slot_lock:
+            if self.ended:
+                raise RuntimeError('로컬 NewAI가 종료됐어요.')
+            self.last_id += 1
+            ident = self.last_id
+            slot = self.slots[ident] = Queue(maxsize=1)
+        try:
+            with self.write_lock:
+                self.proc.stdin.write(json.dumps({**request, 'id': ident}, ensure_ascii=False) + '\n')
+                self.proc.stdin.flush()
+            try:
+                result = slot.get(timeout=timeout)
+            except Empty as error:
+                raise RuntimeError('로컬 NewAI가 제시간에 응답하지 않았어요.') from error
+            return self._checked(result, kind)
+        finally:
+            with self.slot_lock:
+                self.slots.pop(ident, None)
 
     def exchange(self, request, kind, timeout):
         result = self.exchange_data(request, kind, timeout)
@@ -102,7 +139,7 @@ class NewAIUABridge:
         self.preset = preset
         self.node = os.getenv('NEWAI_NODE', 'node')
         self.worker_command = tuple(worker_command) if worker_command is not None else None
-        self.worker = self.speech = self.next_speech = None
+        self.worker = self.speech = None
         self.rehearsal = rehearsal
         self.voice = voice
         self.history = deque(maxlen=3)
@@ -175,6 +212,11 @@ class NewAIUABridge:
             raise RuntimeError('마이크 리허설에는 공통 처리 연결이 필요해요.')
         return self.shared.request('stt', pcm=base64.b64encode(pcm).decode('ascii'), cancel=cancel)
 
+    def prepare_listening(self):
+        """A microphone was chosen: load recognition now so the first recording does not wait for it."""
+        if self.shared:
+            self.shared.request('warm', listen=True)
+
     def prepare_voice(self):
         if not self.voice:
             return
@@ -190,28 +232,21 @@ class NewAIUABridge:
             self.shared.request('warm')
             return
         started = monotonic()
-        self.speech = self._voice_worker()
-        try:
-            self.next_speech = self._voice_worker()
-        except (OSError, RuntimeError):
-            # A second copy is an optimization, not a requirement for voice output.
-            diagnostic('tts_sequential')
-        diagnostic('tts_warm', ms=round((monotonic() - started) * 1000))
-
-    def _voice_worker(self):
-        worker = Worker([self.python, '-u', str(self.root / 'model/speech_runtime.py'), '--tts-only', '--threads', '1'], self.root)
+        # One synthesis model; the next sentence is synthesized by a second thread of the same process.
+        worker = Worker([self.python, '-u', str(self.root / 'model/speech_runtime.py'), '--tts-only', '--threads', '1',
+                         '--workers', '2'], self.root)
         try:
             worker.exchange_data({'operation': 'warm'}, 'warmed', 75)
         except BaseException:
             worker.close()
             raise
-        return worker
+        self.speech = worker
+        diagnostic('tts_warm', ms=round((monotonic() - started) * 1000))
 
     def _close_voice(self):
-        for name in ('speech', 'next_speech'):
-            if worker := getattr(self, name):
-                setattr(self, name, None)
-                worker.close()
+        if worker := self.speech:
+            self.speech = None
+            worker.close()
 
     def read_aloud(self, answer, *, motion=None, caption=None, approved_at=None, cancel=None):
         if not self.voice:
@@ -228,14 +263,15 @@ class NewAIUABridge:
                                          motion=motion, caption=caption, approved_at=approved_at, cancel=cancel)
                 self._start_voice()
 
-                def synth_with(worker):
-                    def synth(text):
-                        encoded = worker.exchange({'operation': 'tts', 'text': text}, 'speech', 75)
-                        return base64.b64decode(encoded, validate=True)
-                    return synth
+                worker = self.speech
 
-                return play_approved(answer, synth_with(self.speech), Player(player),
-                                     parallel=synth_with(self.next_speech) if self.next_speech else None,
+                def synth(text):
+                    result = worker.exchange_overlapping({'operation': 'tts', 'text': text}, 'speech', 75)
+                    if not isinstance(result.get('text'), str):
+                        raise RuntimeError('로컬 NewAI가 잘못된 음성 형식을 반환했어요.')
+                    return base64.b64decode(result['text'], validate=True)
+
+                return play_approved(answer, synth, Player(player), parallel=synth,
                                      motion=motion, caption=caption, approved_at=approved_at)
             except BaseException:
                 self._close_voice()
