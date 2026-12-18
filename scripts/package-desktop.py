@@ -32,7 +32,8 @@ def ships(name):
             path.parent == PurePosixPath('integrations/ai-project') and path.suffix in ('.py', '.txt', '.md') or
             path.parts[:2] == ('docs', 'wiki') and path.suffix == '.md' or
             path.parent == PurePosixPath('docs/research/ua-n2-queen') and path.suffix in ('.md', '.jsonl') or
-            name in ('docs/install-v1.7-dev.md', 'docs/install-v1.7.1-dev.md', 'docs/v1.7.1-report.md', 'docs/smd-definition.md'))
+            name in ('docs/install-v1.7-dev.md', 'docs/install-v1.7.1-dev.md', 'docs/install-v1.7.2-dev.md',
+                     'docs/v1.7.1-report.md', 'docs/v1.7.2-report.md', 'docs/smd-definition.md'))
 
 
 def runtime(path, native=None):

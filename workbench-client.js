@@ -25,7 +25,7 @@ class WorkbenchClient {
     }
 
     ask(prompt, options) { return this.request('answer', { prompt, ...options }); }
-    warm() { return this.request('warm'); }
+    warm(listen = false) { return this.request('warm', listen === true ? { listen: true } : {}); }
     transcript(pcm) { return this.request('stt', { pcm: pcm.toString('base64') }); }
     async synth(text) { return Buffer.from(await this.request('tts', { text }), 'base64'); }
     close() { this.closed = true; }
