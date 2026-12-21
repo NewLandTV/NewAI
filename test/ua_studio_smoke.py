@@ -140,6 +140,13 @@ def main():
         assert window.tabs.tabText(0) == '실행 준비'
         assert window.tabs.count() == 6 and not window.windowIcon().pixmap(64, 64).isNull()
         assert [window.broadcast_tabs.tabText(i) for i in range(2)] == ['출력·진행석', 'Ai-project']
+        assert window.broadcast_tabs.tabText(2) == '마인크래프트'
+        assert window.game_agent.text() == window.entries['broadcast_agent'].currentText()
+        assert not window.game_lane.process and not window.game_pending
+        window.game_port.setText('65536')
+        window.game_button.click()
+        assert not window.game_lane.process and not window.service
+        window.game_port.setText('55916')
         assert [window.agent_tabs.tabText(i) for i in range(2)] == ['프로필', '모델 연결']
         assert not window.actions.detect.isChecked() and not window.actions.execute.isChecked()
         app.processEvents()

@@ -22,6 +22,8 @@ from workbench_client import WorkbenchError
 
 
 PREFIX = 'NEWAI_LIVE '
+PLAY = {'explore': '탐험', 'flee': '위험 회피', 'observe': '동물 관찰', 'greet': '인사',
+        'reply': '게임 대화', 'attention': '질문 듣기', 'collect': '물건 줍기'}
 MODEL_STATES = {'queued': 'queued', 'loading': 'loading', 'processing': 'generating'}
 ERROR_STATES = {'BUSY': 'busy', 'TIMEOUT': 'timed_out', 'EMPTY_ANSWER': 'empty', 'DISCONNECTED': 'disconnected',
                 'AUTH': 'disconnected', 'PROVIDER_CONNECT': 'disconnected'}
@@ -35,6 +37,7 @@ class Session:
         self.closed = Event()
         self.motion_only = motion_only
         self.rehearsal = rehearsal
+        self.play = ('', 0.)
         self.console = None
         self.retry_turn = None
         self.history = deque(maxlen=3)
@@ -63,6 +66,8 @@ class Session:
         op = data.get('op')
         if op == 'stop':
             self.stop()
+        elif op == 'play' and not self.rehearsal and isinstance(data.get('kind'), str):
+            self.play = (PLAY.get(data['kind'], ''), monotonic())
         elif op == 'configure':
             auto = data.get('auto')
             self.actions.configure(data.get('detect'), data.get('execute'),
@@ -158,7 +163,11 @@ class Session:
                     if self.console and not self.console.paired:
                         continue
                     if not self.actions.offer(raw, 'viewer', actor, stamp=timestamp) and (question := viewer_question(raw)):
-                        self.state.offer('viewer', question)
+                        if self.state.offer('viewer', question):
+                            # Only a short-lived activity cue crosses into play, never the viewer's message.
+                            intent = ('greet' if re.search('안녕|반가|인사', question) else
+                                      'explore' if re.search('탐험|둘러|찾아', question) else 'attention')
+                            self.emit('audience', intent=intent)
                 self.closed.wait(.85)
         except Exception:
             self.emit('status', code='chat_error')
@@ -186,7 +195,9 @@ class Session:
                     if code == 'auto_retry':
                         self.status(code)
 
+                activity, updated = self.play
                 answer = candidate(bridge, turn, automatic=auto_reply, voice=voice,
+                                   activity=activity if monotonic() - updated < 15 else '',
                                    notice=notice, history=history, no_visible=lambda: blanks.append(True),
                                    progress=lambda phase: self.progress(phase) if not turn.cancel.is_set() else None)
                 if not answer or (auto_reply and signature(answer) in self.state.recent_output):
@@ -264,7 +275,7 @@ def main():
         frame = PREFIX + json.dumps({'event': event, **fields}, ensure_ascii=True, separators=(',', ':'))
         with lock:
             print(frame, flush=True)
-            if session.console:
+            if session.console and event != 'audience':
                 session.console.publish(event, fields)
 
     session = Session(emit, live=bool(args.video_id or args.voice or args.obs), motion_only=args.motion_only, rehearsal=args.rehearsal)

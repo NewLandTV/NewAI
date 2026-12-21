@@ -9,7 +9,7 @@ import { endpointModel, fault, providerSpec, selection } from './providers.mjs';
 import runtime from '../local-model.js';
 
 const { LocalSpeech, speechWorkers } = runtime;
-const channelField = { discord: 'discord_agent', 'ai-project': 'ai_agent', broadcast: 'broadcast_agent' };
+const channelField = { discord: 'discord_agent', 'ai-project': 'ai_agent', broadcast: 'broadcast_agent', minecraft: 'broadcast_agent' };
 const ua = { id: 'ua', name: '유아(U.A.)', preset: 'quality', instructions: '', voice: true };
 const cudaErrors = new Set(['CUDA_INIT', 'CUDA_MEMORY', 'CUDA_LOAD', 'CUDA_RUNTIME']);
 

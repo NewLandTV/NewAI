@@ -145,6 +145,7 @@ class StudioPanel(QWidget):
         self.broadcast_tabs = self.group('방송 설정')
         self.output_tab()
         self.apps_tab()
+        self.minecraft_tab()
         scene_tab = self.tab('SMD 장면', '가상 상황을 참고하는 비공개 장면이에요. 마이크·스피커는 직접 실행할 때만 사용해요.')
         self.scene = ScenePanel(self, *scene_tab, **({'audio_factory': audio_factory} if audio_factory else {}))
         self.actions = ActionPanel(self, *self.tab('대화·행동', '동작 예제로 먼저 연습하거나, 유아에게 로컬로 말을 걸어 보세요.'))
@@ -428,6 +429,89 @@ class StudioPanel(QWidget):
                            if isinstance(widget, QComboBox) else widget.text().strip())
         return values
 
+    def minecraft_tab(self):
+        layout, form, footer = self.tab('마인크래프트', '자바 에디션에서 월드를 열고 LAN에 공개한 뒤, 표시된 포트를 입력하세요. 같은 컴퓨터에서만 접속해요.', tabs=self.broadcast_tabs)
+        self.game_lane = Lane(self, line=self.game_line, ended=self.game_ended)
+        self.game_pending = None
+        self.game_port = QLineEdit('55916')
+        self.game_name = QLineEdit()
+        self.game_name.setPlaceholderText('비워 두면 자동으로 정해요')
+        self.game_agent = self.label('')
+        picker = self.entries['broadcast_agent']
+        picker.currentTextChanged.connect(self.game_agent.setText)
+        form.addRow('방송 에이전트', self.game_agent)
+        form.addRow('LAN 포트', self.game_port)
+        form.addRow('게임 닉네임', self.game_name)
+        layout.addWidget(self.label('출력·진행석에서 에이전트를 선택하세요. 변경한 설정은 공통 처리를 다시 시작할 때 적용돼요.'))
+        layout.addWidget(self.label('플레이 방식', 'sectionTitle'))
+        layout.addWidget(self.label('조용할 때는 주변을 탐험해요. 가까이 온 플레이어와 채팅에 반응하고, 적이 다가오면 먼저 피해요.'))
+        layout.addWidget(self.label('게임에서 이름을 부르거나 “!ua 지금 뭐 해?”라고 물어보세요. “!ua 이리 와”라고 하면 가까운 곳에서 다가와요.'))
+        layout.addWidget(self.label('게임 채팅 답변은 월드에 바로 보여요. 외부 모델을 선택했다면 게임 질문과 주변 상황도 해당 모델에 보내요. 방송 자막·음성 승인은 별도예요.', 'note'))
+        layout.addStretch()
+        self.game_status = self.label('꺼짐 · 처음 켤 때만 Mindcraft와 실행 도구를 내려받아요.', 'readout')
+        footer.addWidget(self.game_status)
+        self.game_button = self.button(footer, '플레이 켜기', self.toggle_game, primary=True, managed=False)
+
+    def game_line(self, text):
+        if text.startswith('NEWAI_GAME '):
+            self.game_status.setText(text[11:][:180])
+        elif text.startswith('NEWAI_PLAY ') and not self.broadcast_rehearsal:
+            self.broadcast_lane.send({'op': 'play', 'kind': text[11:]})
+
+    def game_ended(self, code, stopped):
+        self.game_pending = None
+        if not self.broadcast_rehearsal:
+            self.broadcast_lane.send({'op': 'play', 'kind': ''})
+        self.game_button.setText('플레이 켜기')
+        self.game_button.setEnabled(True)
+        self.game_name.setEnabled(True)
+        self.game_port.setEnabled(True)
+        if stopped:
+            self.game_status.setText('꺼짐 · 게임 연결을 닫았어요.')
+        elif code != 2:
+            self.game_status.setText('연결 종료 · 월드와 포트를 확인한 뒤 다시 켜 주세요.')
+
+    def stop_game(self):
+        if self.game_lane.process:
+            self.game_button.setEnabled(False)
+            self.game_status.setText('게임 연결을 닫고 있어요.')
+            self.game_lane.stop()
+        elif self.game_pending:
+            self.game_ended(0, True)
+
+    def toggle_game(self):
+        if self.game_pending or self.game_lane.process:
+            self.stop_game()
+            return
+        port = self.game_port.text().strip()
+        if not re.fullmatch('[0-9]{1,5}', port) or not 1 <= int(port) <= 65535:
+            raise RuntimeError('LAN 포트는 1부터 65535까지의 숫자로 입력해 주세요.')
+        name = self.game_name.text().strip()
+        if name and not re.fullmatch('[a-zA-Z0-9_]{3,16}', name):
+            raise RuntimeError('게임 닉네임은 영문, 숫자, 밑줄로 3~16자까지 쓸 수 있어요.')
+        config = self.save()
+        agent = config['broadcast_agent']
+        name = name or ('NewAI_UA' if agent == 'ua' else 'NewAI_' + re.sub('[^a-zA-Z0-9_]', '', agent)[:10])
+        node = available_node(config['node'])
+        if self.service is None:
+            self.start_service(snapshot=config)
+        elif self.service_config is None:
+            raise RuntimeError('공통 처리 준비가 끝나면 다시 켜 주세요.')
+        agent_name = self.game_agent.text()
+        def launch():
+            self.game_pending = None
+            env = self.shared_env(config, self.environ(config))
+            self.game_lane.start([node, str(ROOT / 'model/mindcraft.mjs'), port, name, agent_name], env, ROOT, stream=True)
+        if self.service_config is None:
+            self.game_pending = launch
+        else:
+            launch()
+        self.game_button.setText('플레이 끄기')
+        self.status.setText('게임만 끄려면 마인크래프트 탭에서 플레이 끄기를 누르세요.')
+        self.game_port.setEnabled(False)
+        self.game_name.setEnabled(False)
+        self.game_status.setText('에이전트와 게임 연결을 준비하고 있어요.')
+
     def save(self):
         self.sync_settings()
         config = self.values()
@@ -530,6 +614,7 @@ class StudioPanel(QWidget):
             picker.setCurrentIndex(max(0, picker.findData(selected)))
             picker.blockSignals(False)
         self.edit_agent()
+        self.game_agent.setText(self.entries['broadcast_agent'].currentText())
 
     def edit_agent(self, *_):
         id_ = self.agent_picker.currentData()
@@ -748,6 +833,10 @@ class StudioPanel(QWidget):
                     self.service_credential_version = launch['credentials']
                     self.service_status.setText('공통 처리 켜짐 · 대화, 디스코드, 방송, Ai-project에서 함께 써요.')
                     self.service_button.setText('공통 처리 중지')
+                    if self.game_pending:
+                        self.call(self.game_pending)
+                        if not self.game_lane.process:
+                            self.game_ended(1, False)
                     if self.pending_relay:
                         relay, self.pending_relay = self.pending_relay, None
                         relay()
@@ -770,6 +859,7 @@ class StudioPanel(QWidget):
                 else:
                     self.stop_broadcast()
                 self.discord_lane.stop()
+                self.stop_game()
                 if self.link_panel.link:
                     self.link_panel.close()
                 process.deleteLater()
@@ -1179,7 +1269,9 @@ class StudioPanel(QWidget):
             kind = data.get('event')
         except (ValueError, AttributeError):
             return
-        if kind in ('actions', 'catalog', 'motion') and (not broadcast or self.broadcast_has_motion):
+        if broadcast and kind == 'audience' and not self.broadcast_rehearsal and self.game_lane.process:
+            self.game_lane.send({'op': 'audience', 'intent': data.get('intent')})
+        elif kind in ('actions', 'catalog', 'motion') and (not broadcast or self.broadcast_has_motion):
             self.actions.motion_event(data)
         elif broadcast and kind == 'ready':
             self.broadcast_ready = True
@@ -1324,6 +1416,8 @@ class StudioPanel(QWidget):
         self.pending_relay = None
         self.clear_cli()
         self.link_panel.close()
+        self.game_pending = None
+        self.game_lane.shutdown()
         for lane in (self.broadcast_lane, self.motion_lane, self.discord_lane):
             lane.shutdown()
         self.model_panel.job.stop()

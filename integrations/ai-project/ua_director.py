@@ -258,7 +258,7 @@ def watch_chat(state, chat, parse, session_start):
         state.stop()
 
 
-def candidate(bridge, turn, *, automatic, voice, notice, history=None, progress=None, no_visible=None):
+def candidate(bridge, turn, *, automatic, voice, notice, history=None, progress=None, no_visible=None, activity=''):
     for retry in range(2 if automatic else 1):
         if turn.cancel.is_set():
             raise InterruptedError()
@@ -266,6 +266,8 @@ def candidate(bridge, turn, *, automatic, voice, notice, history=None, progress=
         prompt = ('운영자가 미리 고른 방송 주제: ' + turn.text +
                   '\n이 주제로 시청자가 자유롭게 상상해 답할 질문 하나만 말하세요. 다른 문장은 쓰지 말고 끝에 ?를 붙이세요.'
                   if source == 'idle' else turn.text)
+        if activity:
+            prompt = f'마인크래프트에서 방금 선택한 행동: {activity}. 관련 있는 질문에만 참고하세요.\n{prompt}'
         fields = {} if history is None and progress is None else {'history': history, 'progress': progress}
         try:
             text = clean(''.join(bridge.broadcast_candidate(prompt, retry=turn.retry or bool(retry), source=source,
