@@ -18,7 +18,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 TOP = {'NewAI.ico', 'README.md', 'package.json', 'package-lock.json', 'index.js', 'local-model.js', 'diagnostics.js',
        'conversation.js', 'workbench-client.js', 'discord-voice.js', 'discord-status.json'}
-MODEL = {'workbench-service.mjs', 'providers.mjs', 'gguf-context.mjs', 'ua-persona.mjs', 'ua-presets.json',
+MODEL = {'mindcraft.mjs', 'mindcraft-install.mjs', 'mindcraft-lock.json', 'minecraft-play.mjs',
+         'workbench-service.mjs', 'providers.mjs', 'gguf-context.mjs', 'ua-persona.mjs', 'ua-presets.json',
          'fetch_runtime.py', 'speech_runtime.py', 'pcm_core.py', 'requirements-voice.txt', 'context_model.py',
          'ua_runtime.py', 'newai.py', 'daily_model.py', 'daily_dialogues.json', 'prepare_daily.py'}
 LICENSES = {'LGPL-3.0-only': 'da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768',

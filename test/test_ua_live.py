@@ -14,6 +14,23 @@ from workbench_client import WorkbenchError
 
 
 class LiveSessionTests(unittest.TestCase):
+    def test_game_cue_has_no_viewer_text_and_rehearsal_ignores_game(self):
+        emit = Mock()
+        session = Session(emit, live=True)
+        session.command({'op': 'play', 'kind': 'explore'})
+        self.assertEqual(session.play[0], '탐험')
+        private = Session(Mock(), rehearsal=True)
+        private.command({'op': 'play', 'kind': 'explore'})
+        self.assertEqual(private.play[0], '')
+        now = int(time() * 1000)
+        chat = Mock()
+        chat.is_alive.side_effect = [True, False]
+        chat.get.return_value.sync_items.return_value = [SimpleNamespace(message='!ua 인사해 주세요', timestamp=now)]
+        with patch.object(session.closed, 'wait'):
+            session.watch(chat, started=now - 1000)
+        emit.assert_any_call('audience', intent='greet')
+        self.assertNotIn('인사해 주세요', str(emit.call_args_list))
+
     def test_manual_preview_rejects_stale_id_and_only_approved_output_can_propose_motion(self):
         frames = []
         released = []
