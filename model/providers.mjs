@@ -141,7 +141,7 @@ export function endpointModel(spec, { request = fetch, env = process.env, creden
             const messages = [{ role: 'system', content: system },
                 ...history.flatMap(({ user, assistant }) => [{ role: 'user', content: user }, { role: 'assistant', content: assistant }]),
                 { role: 'user', content: prompt }];
-            const max = req.voice ? 128 : 256;
+            const max = req.game ? 64 : req.voice ? 128 : 256;
             const payload = gemini ? { systemInstruction: { parts: [{ text: system }] },
                 contents: messages.slice(1).map(({ role, content }) => ({ role: role === 'assistant' ? 'model' : 'user', parts: [{ text: content }] })),
                 generationConfig: { maxOutputTokens: 2048 } } :

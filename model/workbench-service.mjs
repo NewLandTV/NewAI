@@ -68,11 +68,32 @@ export async function loadBuiltin(preset, device) {
 }
 
 export function core(config, { load = loadBuiltin, connect = endpointModel, credentials = {},
-    speechFactory = () => new LocalSpeech(), observe = () => {}, deviceStatus = () => {}, broadcastWait = 35_000 } = {}) {
+    speechFactory = () => new LocalSpeech(), observe = () => {}, deviceStatus = () => {}, broadcastWait = 35_000,
+    gameIdleMs = 300_000 } = {}) {
     const agents = new Map([['ua', { ...ua, preset: config.preset, model: config.ua_model }], ...config.agents.map(agent => [agent.id, agent])]);
     const modelLane = lane(), catalogLane = lane(), speechLane = lane(4, speechWorkers);
     let model, presetKey, fallback, speech, warmed = false, listening = false;
+    let gameOnly = false, idleTimer;
+    function retainShared() {
+        clearTimeout(idleTimer);
+        idleTimer = undefined;
+        gameOnly = false;
+    }
+    function releaseAfterPlay() {
+        if (!gameOnly || !model) return;
+        clearTimeout(idleTimer);
+        const timer = idleTimer = setTimeout(() => {
+            // Dispose exclusively, never while another channel is using the weights.
+            try {
+                modelLane(async () => {
+                    if (idleTimer === timer && gameOnly) await unload();
+                }).catch(() => {});
+            } catch { if (idleTimer === timer) releaseAfterPlay(); }
+        }, gameIdleMs);
+        timer.unref();
+    }
     async function unload() {
+        retainShared();
         const previous = model;
         model = presetKey = fallback = undefined;
         if (previous) await previous.close();
@@ -93,7 +114,9 @@ export function core(config, { load = loadBuiltin, connect = endpointModel, cred
                 if (!quiet) deviceStatus({ device: 'cpu', fallback });
             }
             presetKey = modelKey(spec);
+            gameOnly = input.client === 'minecraft';
         }
+        if (input.client !== 'minecraft') retainShared();
     }
     function resolve(input) {
         const { client } = input;
@@ -112,6 +135,10 @@ export function core(config, { load = loadBuiltin, connect = endpointModel, cred
                 const settings = isolated ? { providers: { [name]: input.connection } } : config;
                 const spec = isolated && op === 'catalog' ? providerSpec(settings, name) : selection(settings, agent);
                 const local = spec.type === 'builtin';
+                const game = input.client === 'minecraft';
+                if (game && op === 'ready' && local && !resident(spec)) {
+                    return { persona: agent.id === 'ua' ? 'ua' : 'context', model: spec.id, remote: false, deferred: true };
+                }
                 if (input.client === 'ai-project' && input.local_only === true && !local && !spec.local)
                     throw fault('PROVIDER_REMOTE');
                 const credential = isolated ? input.model_key ?? null : Object.hasOwn(credentials, spec.name) ? credentials[spec.name] : undefined;
@@ -134,15 +161,19 @@ export function core(config, { load = loadBuiltin, connect = endpointModel, cred
                     return { ...metadata(), catalog: await target.ready(input.signal) };
                 }, input.signal);
                 // Looking up already-resident metadata need not wait for an unrelated client's answer.
-                if (op === 'ready' && resident(spec)) { processing(); return metadata(); }
+                if (op === 'ready' && resident(spec)) {
+                    if (!game) retainShared();
+                    processing(); return metadata();
+                }
                 const broadcast = input.client === 'broadcast';
-                return modelLane(async () => {
+                const answer = modelLane(async () => {
                     if (input.signal?.aborted) throw fault('CANCELLED');
                     if (local) await builtin(spec, input, isolated);
                     if (input.signal?.aborted) throw fault('CANCELLED');
                     processing();
                     if (op === 'ready') return metadata();
                     const request = { prompt: input.prompt, signal: input.signal,
+                     ...(game && { game: true }),
                      history: isolated || (broadcast && input.source !== 'host') ? [] : input.history,
                      voice: agent.voice && input.voice === true, broadcast: broadcast ? input.broadcast : undefined,
                     source: broadcast ? input.source : undefined,
@@ -152,11 +183,13 @@ export function core(config, { load = loadBuiltin, connect = endpointModel, cred
                     let output;
                     try { output = await (local ? model : target).answer(request); } catch (error) {
                         if (!local || spec.device !== 'cuda' || fallback || !cudaErrors.has(error.code)) throw error;
+                        const exclusive = gameOnly;
                         await unload();
                         if (!spec.cpu_fallback || input.signal?.aborted) throw error;
                         input.onProgress?.('loading');
                         model = await load(spec.id, 'cpu');
                         presetKey = modelKey(spec);
+                        gameOnly = exclusive;
                         fallback = error.code;
                         if (!isolated) deviceStatus(status());
                         if (input.signal?.aborted) throw fault('CANCELLED');
@@ -170,6 +203,7 @@ export function core(config, { load = loadBuiltin, connect = endpointModel, cred
                     if (Number.isInteger(output.generation_ms)) observe(output.generation_ms, status());
                     return output.text;
                 }, input.signal, { wait: broadcast ? broadcastWait : undefined, queued: () => input.onProgress?.('queued') });
+                return game && local ? answer.finally(releaseAfterPlay) : answer;
             }
             if (!agent.voice) throw fault('VOICE_TOOLS');
             if (!['warm', 'stt', 'tts'].includes(op)) throw fault('INVALID');
