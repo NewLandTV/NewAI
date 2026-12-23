@@ -162,7 +162,7 @@ export async function openModel(filename, { persona = false, guardedUA = true, a
             let kept = 0;
             try {
                 let first;
-                const maxTokens = agentDev ? (request.voice ? 54 : privateScene || request.broadcast ? 64 : 92) : (request.voice ? 75 : 130);
+                const maxTokens = request.game ? 56 : agentDev ? (request.voice ? 54 : privateScene || request.broadcast ? 64 : 92) : (request.voice ? 75 : 130);
                 const text = await completion.generateCompletion(tokens, { maxTokens,
                     onTextChunk: chunk => { if (first == null && chunk.trim()) first = Math.round(performance.now() - start); },
                     seed, temperature: agentDev ? .52 : .7, topP: .8, topK: 20, repeatPenalty: { penalty: 1.1 },

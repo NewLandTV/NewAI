@@ -63,6 +63,9 @@ test('Ollama and OpenAI compatible wire contracts, distinct exact models, isolat
             assert.match(sent[1].messages[0].content, /게스트. 간단히/);
             assert.deepEqual(sent[1].messages.slice(1).map(msg => msg.content), ['앞 질문', '앞 답', '정답은?']);
             assert.equal(sent[0].think, false);
+            await engine.run('answer', { client: 'minecraft', prompt: '지붕은?', history: [] });
+            assert.equal(sent[0].options.num_predict, 256);
+            assert.equal(sent[2].options.num_predict, 64);
         } finally { await engine.close(); }
     });
 });

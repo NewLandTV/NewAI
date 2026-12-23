@@ -85,7 +85,7 @@ export async function install(home, report, signal) {
 export async function modules(root, port) {
     const load = file => import(pathToFileURL(join(root, 'source/src', file)));
     const { setSettings } = await load('agent/settings.js');
-    setSettings({ host: '127.0.0.1', port, auth: 'offline', minecraft_version: 'auto' });
+    setSettings({ host: '127.0.0.1', port, auth: 'offline', minecraft_version: 'auto', bot_view_distance: 4 });
     const mc = await load('utils/mcdata.js');
     const world = await load('agent/library/world.js');
     const pf = createRequire(join(root, 'package.json'))('mineflayer-pathfinder');

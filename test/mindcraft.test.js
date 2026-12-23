@@ -6,6 +6,53 @@ const { writeFile, rm } = require('node:fs/promises');
 const { createRequire } = require('node:module');
 const { spawn } = require('node:child_process');
 
+test('game defers loading, frees idle weights but never evicts a shared model', async () => {
+    const { core } = await import('../model/workbench-service.mjs');
+    let loads = 0, closes = 0;
+    const engine = core({ preset: 'fast', agents: [], broadcast_agent: 'ua', discord_agent: 'ua' }, {
+        gameIdleMs: 15, load: async () => {
+            loads++;
+            return { close() { closes++; }, answer: async req => ({ text: req.game ? '게임' : '일반' }) };
+        },
+    });
+    const game = { client: 'minecraft', prompt: '다음은?', history: [] };
+    try {
+        assert.equal((await engine.run('ready', game)).deferred, true);
+        assert.equal(loads, 0);
+        assert.equal(await engine.run('answer', game), '게임');
+        await new Promise(resolve => setTimeout(resolve, 60));
+        assert.equal(closes, 1);
+        await engine.run('answer', game);
+        await engine.run('ready', { client: 'discord' });
+        await new Promise(resolve => setTimeout(resolve, 60));
+        assert.equal(closes, 1);
+        assert.equal(loads, 2);
+    } finally { await engine.close(); }
+});
+
+test('UA uses live state for routine questions, not a cached reply or partial keyword match', async () => {
+    const { play } = await import('../model/minecraft-play.mjs');
+    const replies = [], calls = [];
+    let time = 100000, scans = 0;
+    const bot = Object.assign(new EventEmitter(), { health: 18, players: { Alex: {}, Sam: {} }, entity: {}, entities: {},
+        chat: line => replies.push(line), pathfinder: { setMovements() {}, setGoal() {} }, clearControlStates() {} });
+    const game = play(bot, { world: { getNearbyEntities() { scans++; return []; } }, mc: {}, pf: { Movements: class {} } }, {
+        now: () => time, report() {}, name: '유아', persona: 'ua', ask: async (text, options) => {
+            calls.push(options.history); return '생성한 답';
+        } });
+    for (const [sender, text] of [['Alex', '체력 얼마야?'], ['Alex', '체력 얼마야?'], ['Sam', '체력 관리 방법 알려줘']]) {
+        bot.emit('chat', sender, '!ua ' + text);
+        game.tick();
+        await new Promise(setImmediate);
+        time += 500; game.tick(); time += 6500;
+        bot.health = 12;
+    }
+    assert.deepEqual(replies, ['지금 체력은 20 중 18입니다.', '지금 체력은 20 중 12입니다.', '생성한 답']);
+    assert.deepEqual(calls, [[]]);
+    assert.equal(scans, 3);
+    game.stop();
+});
+
 test('game uses broadcast selection, ignores identity overrides and reuses loaded weights', async () => {
     const { core } = await import('../model/workbench-service.mjs');
     let loads = 0;
@@ -68,7 +115,8 @@ test('pinned Mindcraft joins a local protocol fixture, explores, waves and disco
     const server = load('minecraft-protocol').createServer({ host: '127.0.0.1', version: '1.20.4', port: 0, 'online-mode': false });
     t.after(() => server.close());
     const data = load('minecraft-data')(server.version);
-    let joined, waved = false, explored = false;
+    let joined, view, waved = false, explored = false;
+    server.on('connection', client => client.on('settings', packet => { view = packet.viewDistance; }));
     server.on('playerJoin', player => {
         joined = player.username;
         player.write('login', { ...data.loginPacket, entityId: player.id, gameMode: 0, isHardcore: false,
@@ -94,5 +142,6 @@ test('pinned Mindcraft joins a local protocol fixture, explores, waves and disco
     });
     assert.equal((await once(child, 'exit'))[0], 0);
     assert.equal(joined, 'NewAI_UA');
+    assert.equal(view, 4);
     assert.ok(explored && waved);
 });

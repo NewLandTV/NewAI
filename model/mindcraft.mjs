@@ -47,7 +47,7 @@ input.on('line', line => {
 try {
     report('ready');
     if (!Number.isInteger(port) || port < 1 || port > 65535 || !/^\w{3,16}$/.test(username)) throw Error();
-    await client.request('ready');
+    const { persona } = await client.request('ready');
     controller.signal.throwIfAborted();
     const home = join(dirname(client.ticket), 'games');
     const root = await install(home, report, controller.signal);
@@ -61,7 +61,7 @@ try {
     bot.once('spawn', () => {
         clearTimeout(timeout);
         if (controller.signal.aborted) return;
-        game = play(bot, api, { ask: client.ask.bind(client), name, report });
+        game = play(bot, api, { ask: client.ask.bind(client), name, persona, report });
         timer = setInterval(() => game.tick(), 500);
     });
 } catch { stop(true); }
